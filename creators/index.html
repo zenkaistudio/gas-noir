@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Toronto creators, actors, artists and talent: join the Gas Noir Creative Network for film, music video, campaign and brand work." />
+  <title>Join the Creative Network | Gas Noir</title>
+  <meta name="robots" content="index,follow" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Bebas+Neue&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="creators.css" />
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="logo"><img src="assets/logo-mark.png" alt="Gas Noir Digital" width="84" height="45" /></a>
+    <span class="tag">Creative Network</span>
+  </header>
+
+  <!-- form:start -->
+  <main class="wrap">
+    <section class="intro">
+      <p class="eyebrow" data-copy="eyebrow">Toronto · and beyond</p>
+      <h1 data-copy="headline">Join the Creative Network</h1>
+      <p class="lede" data-copy="lede">Tell us what you do and what you've made. When a project fits, we reach out.</p>
+      <p class="refnote" id="gnf-refnote" hidden></p>
+    </section>
+
+    <form id="gnf-intake" novalidate>
+      <!-- honeypot: real people never see or fill this -->
+      <div class="hp" aria-hidden="true"><label for="gnf-website">Website</label><input id="gnf-website" name="website" tabindex="-1" autocomplete="off" /></div>
+
+      <fieldset data-group>
+        <legend>You</legend>
+        <div class="field" data-field="referrer"><label for="gnf-referrer">Your name (team member)</label><select id="gnf-referrer" name="referrer" data-options="Choose…"></select></div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend data-copy="lg_who">About you</legend>
+        <div class="grid2">
+          <div class="field" data-field="name"><label for="gnf-name" data-copy="lb_name">Full name</label><input id="gnf-name" name="name" autocomplete="name" maxlength="120" /></div>
+          <div class="field" data-field="stage_name" data-more><label for="gnf-stage_name">Creator / stage name <span class="opt">optional</span></label><input id="gnf-stage_name" name="stage_name" autocomplete="off" maxlength="120" /></div>
+        </div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend data-copy="lg_contact">How to reach you</legend>
+        <label class="check" data-field="ok_to_share"><input type="checkbox" id="gnf-ok_to_share" name="ok_to_share" /> <span>They told me it's OK to share their contact details</span></label>
+        <div class="grid2">
+          <div class="field" data-field="email"><label for="gnf-email">Email <span class="opt" data-copy="email_opt"></span></label><input id="gnf-email" name="email" type="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="160" /></div>
+          <div class="field" data-field="phone" data-more><label for="gnf-phone">Phone <span class="opt">optional</span></label><input id="gnf-phone" name="phone" type="tel" autocomplete="tel" maxlength="40" /></div>
+        </div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend>Platforms</legend>
+        <div class="grid2">
+          <div class="field" data-field="handle"><label for="gnf-handle">Main handle <span class="opt" data-copy="handle_opt"></span></label><input id="gnf-handle" name="handle" placeholder="@yourhandle" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="300" /></div>
+          <div class="field" data-field="platform"><label for="gnf-platform">Platform</label><select id="gnf-platform" name="platform" data-options="Choose…"></select></div>
+        </div>
+        <div class="field" data-field="followers"><label for="gnf-followers">Followers on that account <span class="opt">roughly</span></label><input id="gnf-followers" name="followers" inputmode="numeric" autocomplete="off" placeholder="e.g. 4,500" maxlength="20" /></div>
+        <div class="field" data-field="links" data-more><label for="gnf-links">Other links <span class="opt">IMDb, Spotify, reel, portfolio · one per line</span></label><textarea id="gnf-links" name="links" rows="3" maxlength="800"></textarea></div>
+      </fieldset>
+
+      <fieldset data-group data-more>
+        <legend data-copy="lg_based">Where you're based</legend>
+        <div class="grid3">
+          <div class="field" data-field="city"><label for="gnf-city">City</label><input id="gnf-city" name="city" autocomplete="address-level2" placeholder="e.g. Toronto" maxlength="80" /></div>
+          <div class="field" data-field="province"><label for="gnf-province">Province / state</label><input id="gnf-province" name="province" autocomplete="address-level1" placeholder="e.g. ON" maxlength="60" /></div>
+          <div class="field" data-field="country"><label for="gnf-country">Country</label><input id="gnf-country" name="country" autocomplete="country-name" placeholder="e.g. Canada" maxlength="60" /></div>
+        </div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend data-copy="lg_types">What you do</legend>
+        <p class="help" id="gnf-types-help" data-copy="types_help">Pick all that fit.</p>
+        <div class="field" data-field="types"><div class="chip-groups" id="gnf-types" data-chips="types"><!-- filled by form.js --></div></div>
+        <div class="field" data-field="types_other" data-more><label for="gnf-types_other">Something else you do <span class="opt">optional</span></label><input id="gnf-types_other" name="types_other" autocomplete="off" maxlength="80" /></div>
+      </fieldset>
+
+      <div class="roles" data-roles data-more><!-- role questions, drawn by form.js when a matching chip is picked --></div>
+
+      <fieldset data-group>
+        <legend>Workload</legend>
+        <div class="field" data-field="workload">
+          <p class="lbl" id="gnf-lb-workload">How much room do you have right now?</p>
+          <div class="chips" id="gnf-workload" role="radiogroup" aria-labelledby="gnf-lb-workload" data-chips="workload"></div>
+        </div>
+        <div class="field" data-field="hours_week"><label for="gnf-hours_week">Hours a week you could take on <span class="opt">optional</span></label><input id="gnf-hours_week" name="hours_week" inputmode="numeric" autocomplete="off" placeholder="e.g. 10" maxlength="20" /></div>
+        <div class="field" data-field="days">
+          <p class="lbl" id="gnf-lb-days">Days that usually work <span class="opt">optional</span></p>
+          <div class="chips" id="gnf-days" role="group" aria-labelledby="gnf-lb-days" data-chips="days"></div>
+        </div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend data-copy="lg_strengths">Your strengths</legend>
+        <div class="field" data-field="best_at"><label for="gnf-best_at"><span data-copy="lb_best">What are you best at?</span> <span class="opt" data-copy="best_opt"></span></label><input id="gnf-best_at" name="best_at" autocomplete="off" placeholder="One line" maxlength="140" /></div>
+        <div class="field" data-field="want_learn"><label for="gnf-want_learn">What do you want to get better at? <span class="opt">optional</span></label><input id="gnf-want_learn" name="want_learn" autocomplete="off" maxlength="200" /></div>
+        <div class="field" data-field="can_teach"><label for="gnf-can_teach">Is there something you could teach? <span class="opt">optional</span></label><input id="gnf-can_teach" name="can_teach" autocomplete="off" maxlength="200" /></div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend>Notable work</legend>
+        <div class="field" data-field="work"><label for="gnf-work"><span data-copy="lb_work">Projects, shows, films, songs, brands or companies you've worked with</span> <span class="opt">one per line</span></label><textarea id="gnf-work" name="work" rows="4" maxlength="1500" placeholder="e.g. Law &amp; Order Toronto (TV, 2026)"></textarea></div>
+        <div class="field" data-field="reel"><label for="gnf-reel">Reel or portfolio link <span class="opt">optional</span></label><input id="gnf-reel" name="reel" type="url" autocapitalize="off" autocomplete="off" maxlength="300" /></div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend>Who you know</legend>
+        <div class="field" data-field="worked_with"><label for="gnf-worked_with">Anyone in the scene you've worked with, and on what? <span class="opt">optional</span></label><textarea id="gnf-worked_with" name="worked_with" rows="3" maxlength="500" aria-describedby="gnf-worked_with-note"></textarea><p class="help" id="gnf-worked_with-note">Names and projects only. We use this to see who has worked together. We won't contact them about you.</p></div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend>Open to</legend>
+        <div class="field" data-field="open_to"><div class="chips" id="gnf-open_to" role="group" aria-label="Open to" data-chips="open_to"></div></div>
+        <div class="field" data-field="rates"><label for="gnf-rates">Typical rate <span class="opt">optional · per post or per shoot day</span></label><input id="gnf-rates" name="rates" autocomplete="off" maxlength="120" placeholder="e.g. $300/post, $600/day" /></div>
+      </fieldset>
+
+      <fieldset data-group>
+        <legend>Your relationship</legend>
+        <div class="field" data-field="how_know"><label for="gnf-how_know">How do you know them?</label><input id="gnf-how_know" name="how_know" autocomplete="off" maxlength="200" placeholder="e.g. worked on a shoot together in 2025" aria-describedby="gnf-how_know-note" /><p class="help" id="gnf-how_know-note">We keep this with your name. They can ask to see it.</p></div>
+      </fieldset>
+
+      <fieldset data-group data-more="event">
+        <legend data-copy="lg_where">How did you hear about us?</legend>
+        <div class="field" data-field="where_met"><label for="gnf-where_met"><span data-copy="lb_where">Where did you find us?</span> <span class="opt">optional</span></label><input id="gnf-where_met" name="where_met" autocomplete="off" maxlength="160" /></div>
+      </fieldset>
+
+      <details class="more" id="gnf-more" hidden>
+        <summary>Add your gear or links (optional)</summary>
+        <div class="more-body" data-more-body></div>
+      </details>
+
+      <fieldset class="consent" data-group>
+        <label class="check" data-field="consent"><input type="checkbox" id="gnf-consent" name="consent" /> <span>Gas Noir can store these details and contact me about projects and casting. I can ask to be removed any time.</span></label>
+        <label class="check" data-field="adult"><input type="checkbox" id="gnf-adult" name="adult" /> <span data-copy="adult_label">I'm 18 or older</span></label>
+        <p class="minor" id="gnf-minor" hidden>This form is for people 18 and over. Nothing is sent or saved to our list. <a class="inline-link" href="privacy.html#privacy-under-18" data-privacy="privacy-under-18" data-keep>A parent or guardian can write to us</a></p>
+        <a class="inline-link" href="privacy.html" data-privacy data-keep>How we use this</a>
+      </fieldset>
+
+      <div class="submit-row">
+        <button type="submit" class="btn" id="gnf-submit" data-copy="submit">Send</button>
+        <p class="status" id="gnf-status" role="status" aria-live="polite"></p>
+      </div>
+    </form>
+
+    <section class="done" id="gnf-done" hidden tabindex="-1" aria-labelledby="gnf-done-title">
+      <h2 id="gnf-done-title">You're in the network</h2>
+      <p id="gnf-done-body">We've got your details.</p>
+      <p class="done-note" id="gnf-done-note" hidden></p>
+      <div class="sent" id="gnf-done-sent" hidden>
+        <p class="lbl">What you sent</p>
+        <dl id="gnf-done-list"></dl>
+      </div>
+      <button type="button" class="btn ghost" id="gnf-again" data-copy="again">Add another</button>
+    </section>
+  </main>
+  <!-- form:end -->
+
+  <footer class="foot">Gas Noir · Toronto · <a href="privacy.html" data-keep>Privacy</a></footer>
+
+  <script src="clean.js"></script>
+  <script src="form-config.js"></script>
+  <script src="intake.js"></script>
+  <script src="form.js"></script>
+  <script>
+    (function () {
+      var opts = GNFormConfig.optsFromQuery(location.search);
+      opts.url = 'https://zvwriojpfjbcyszovggk.supabase.co';
+      opts.key = 'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC';
+      opts.handoff = true;
+      GNForm.mount(document, opts);
+    })();
+  </script>
+  <!-- Cloudflare Web Analytics: gasnoir.digital's own token -->
+  <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
+</body>
+</html>

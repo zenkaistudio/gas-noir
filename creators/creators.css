@@ -1,0 +1,108 @@
+/* Gas Noir Creative Network intake. Dark brand look, Steel Blue accent.
+   Mobile-first single column. Every rule also works inside a shadow root. */
+:root,:host{
+  --ink:#0b0c0e; --panel:#14161a; --panel-2:#1b1e24; --line:#2b3039;
+  --fg:#eceef2; --muted:#8e96a4; --accent:#4682b4; --accent-fill:#3a6e99; --accent-2:#79a9d1; --err:#e5484d; --ok:#4a9c6d;
+  --display:"Bebas Neue",Impact,"Arial Narrow",sans-serif; --body:"Montserrat",system-ui,sans-serif;
+  color-scheme:dark;
+}
+:host{display:block}
+*,*::before,*::after{box-sizing:border-box}
+body,.gn-root{margin:0;background:var(--ink);color:var(--fg);font:15px/1.55 var(--body);text-align:left;-webkit-text-size-adjust:100%;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+a{color:var(--accent-2)}
+
+/* page chrome */
+.top{max-width:720px;margin:0 auto;padding-block:16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.logo img{height:45px;width:auto;display:block}
+.tag{font:600 11px var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.foot{max-width:720px;margin:0 auto;padding-block:12px 32px;color:var(--muted);font-size:12px}
+.foot a,.inline-link{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+
+/* layout */
+.wrap{width:100%;max-width:720px;margin:0 auto;padding-block:8px 48px;display:flex;flex-direction:column;gap:28px}
+.eyebrow{margin:0;font:600 12px var(--body);letter-spacing:.16em;text-transform:uppercase;color:var(--accent-2)}
+h1{font:400 clamp(44px,9vw,72px)/.92 var(--display);letter-spacing:.01em;margin:6px 0 12px;text-wrap:balance;overflow-wrap:anywhere}
+h2{font:400 40px/1 var(--display);margin:0 0 10px}
+.lede{margin:0;color:#c6cbd4;max-width:60ch}
+.refnote{margin:12px 0 0;padding:10px 12px;border-left:3px solid var(--accent);background:var(--panel);font-size:14px}
+form{display:flex;flex-direction:column;gap:18px}
+fieldset,.panel{margin:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+legend{font:400 22px var(--display);letter-spacing:.03em;padding:0 6px}
+.panel h2{font-size:24px;letter-spacing:.03em;margin:0}
+.panel p{margin:0}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.grid2,.grid3{display:grid;gap:12px}
+.grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.grid3{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+.roles{display:flex;flex-direction:column;gap:18px}
+
+/* words */
+label,.lbl{font-weight:600;font-size:13px}
+.lbl{margin:0}
+.opt{font-weight:500;color:var(--muted);font-size:12px}
+.opt:empty{display:none}
+.help{margin:0;font-size:13px;color:var(--muted)}
+.chip-head{margin:0;font:600 11px var(--body);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+
+/* boxes: 16px type so iPhones don't zoom in */
+input,select,textarea{width:100%;min-height:46px;background:var(--panel-2);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:10px 12px;font:500 16px/1.4 var(--body)}
+textarea{resize:vertical}
+::placeholder{color:var(--muted);opacity:1}
+input:focus-visible,select:focus-visible,textarea:focus-visible,.btn:focus-visible,.btn-small:focus-visible,a:focus-visible,summary:focus-visible,.done:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+.invalid{border-color:var(--err)!important}
+
+/* what is wrong, beside the box, and offers the person can tap */
+[data-field]{scroll-margin:132px 0 24px}
+.field-err{margin:0;font-size:13px;font-weight:500;line-height:1.4;color:#f2a6a8;overflow-wrap:anywhere}
+.field-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;line-height:1.4;color:var(--fg);overflow-wrap:anywhere}
+.field-note > span{flex:1 1 100%}
+.btn-small{appearance:none;min-height:44px;padding:8px 14px;border:1px solid var(--accent);border-radius:8px;background:none;color:var(--fg);font:600 14px/1.2 var(--body);cursor:pointer}
+
+/* chips: a 44px target around the same pill as before */
+.chip-groups{display:flex;flex-direction:column;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:0 8px}
+.chips.invalid,.chip-groups.invalid{outline:1px solid var(--err);outline-offset:6px;border-radius:6px}
+.chip{position:relative;display:inline-flex;align-items:center;min-height:44px;min-width:44px;cursor:pointer}
+.chip input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+.chip span{display:inline-block;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel-2);font:500 13px/1.35 var(--body);color:var(--fg)}
+.chip input:checked + span{background:var(--accent-fill);border-color:var(--accent);color:#fff}
+.chip input:focus-visible + span{outline:2px solid var(--accent-2);outline-offset:2px}
+
+.check{display:flex;gap:12px;align-items:center;min-height:44px;font-weight:500;font-size:14px;cursor:pointer}
+.check input{width:22px;height:22px;min-height:0;flex:none;padding:0;accent-color:var(--accent)}
+.check.invalid span,.check.invalid{color:#f2a6a8}
+.check.invalid input{outline:2px solid var(--err);outline-offset:2px}
+.minor{margin:0;font-size:13px;color:#f2a6a8}
+.inline-link{font-size:14px;align-self:flex-start}
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+
+/* the closed optional part (met) */
+.more{border:1px dashed #414855;border-radius:12px}
+.more > summary{display:flex;align-items:center;gap:10px;min-height:50px;padding:0 16px;cursor:pointer;font-weight:600;font-size:14px;list-style:none;border-radius:12px}
+.more > summary::-webkit-details-marker{display:none}
+.more > summary::before{content:"+";width:14px;font:400 26px/1 var(--display);color:var(--accent-2)}
+.more[open] > summary::before{content:"\2013"}
+.more-body{display:flex;flex-direction:column;gap:14px;padding:2px 12px 16px}
+
+.submit-row{display:flex;flex-direction:column;gap:10px}
+.btn{appearance:none;border:0;background:var(--accent);color:#fff;font:400 24px/1 var(--display);letter-spacing:.06em;padding:16px 22px;min-height:52px;border-radius:10px;cursor:pointer}
+.btn:disabled{opacity:.6;cursor:wait}
+.btn.ghost{background:none;border:1px solid var(--line);color:var(--fg);font-size:20px}
+.status{margin:0;font-size:14px;min-height:1.4em;color:var(--muted)}
+.status.err{color:#f2a6a8}
+.done{background:var(--panel);border:1px solid var(--accent);border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.done p{margin:0;color:#c6cbd4}
+.done .done-note{padding:8px 12px;border-left:3px solid #e0a155;background:var(--panel-2);color:var(--fg);font-weight:600}
+.sent{width:100%;display:flex;flex-direction:column;gap:8px}
+.sent dl{margin:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.sent dl div{display:grid;grid-template-columns:minmax(96px,34%) 1fr;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.sent dt{color:var(--muted)}
+.sent dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+
+/* privacy text: works on its own page and inside the app */
+.panel ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.panel[id]{scroll-margin-top:16px}
+
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
