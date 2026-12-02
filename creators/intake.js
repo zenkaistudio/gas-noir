@@ -114,6 +114,7 @@
             body: JSON.stringify(row)
           };
           if (ctl) o.signal = ctl.signal;
+          o.keepalive = true;   // a send already on its way finishes even if the tab is closed
           return doFetch(url + '/rest/v1/' + table, o);
         })
         .then(function (res) {
@@ -179,6 +180,7 @@
           return send(row).then(function (result) {
             if (result !== 'retry') unbank(row.client_id);
             if (result === 'saved') sent++;
+            if (result !== 'retry' && typeof cfg.onSettled === 'function') { try { cfg.onSettled(row, result); } catch (e) { /* the page's problem */ } }
           });
         });
       }, Promise.resolve()).then(function () { return sent; });

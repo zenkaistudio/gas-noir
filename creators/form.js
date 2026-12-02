@@ -65,7 +65,8 @@
     var askPrivacy = typeof opts.onPrivacy === 'function';
     var search = (global.location || {}).search || '';
     var sinkNote = !opts.sink ? '' : typeof opts.sink.note === 'string' ? opts.sink.note : HOST_NOTE;
-    var capture = I.create(opts.sink ? { sink: opts.sink } : { url: opts.url, key: opts.key });   // a sink always wins: a sandbox copy can't reach a server
+    var capture = I.create(opts.sink ? { sink: opts.sink } : { url: opts.url, key: opts.key,
+      onSettled: function (row, result) { if (result === 'saved') settleRow(row.client_id, 'saved'); } });   // a sink always wins: a sandbox copy can't reach a server
 
     var more = $('#gnf-more'), moreBody = $('[data-more-body]'), rolesBox = $('[data-roles]');
     var status = $('#gnf-status'), done = $('#gnf-done'), submitBtn = $('#gnf-submit');
@@ -415,6 +416,8 @@
       $('#gnf-done-body').textContent = words.body;
       $('#gnf-done-note').textContent = words.note;
       $('#gnf-done-note').hidden = !words.note;
+      var again = $('#gnf-retry');
+      if (again) again.hidden = !(onShow && onShow.held && !opts.sink);
     }
     function settleRow(clientId, state) {
       if (dead || !onShow || onShow.row.client_id !== clientId || done.hidden) return false;
@@ -561,6 +564,7 @@
     on(main, 'click', onPrivacy);
     on(doc, 'mousedown', function () { pressing = true; }, true);
     on(doc, 'mouseup', function () { global.setTimeout(function () { pressing = false; runWaiting(); }, 0); }, true);
+    if ($('#gnf-retry')) on($('#gnf-retry'), 'click', function () { if (capture.ready) capture.flush(); });
     on($('#gnf-again'), 'click', function () { fresh(true); inputs('name')[0].focus(); });
     setMode(mode);
     fill(opts.draft);
@@ -573,6 +577,7 @@
       var retry = function () { if (!dead && capture.queued() && doc.visibilityState !== 'hidden') capture.flush(); };
       on(global, 'online', retry);
       on(doc, 'visibilitychange', retry);
+      on(global, 'pagehide', function () { if (!dead && capture.queued()) capture.flush(); });   // keepalive lets it finish after the tab closes
       if (global.setInterval) tick = global.setInterval(retry, opts.retryMs > 0 ? opts.retryMs : 20000);
     }
 

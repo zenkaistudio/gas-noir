@@ -384,7 +384,7 @@
     if (r.queued) {
       return { done: true, title: 'Not saved yet', note: '', status: '',
         body: info.sink ? "The sandbox didn't answer, so this is held on this device. It tries again next time this page opens."
-          : "You're offline or our server didn't answer, so this is held on this device. It sends itself when the connection comes back while this page is open, or next time you open it." };
+          : "You're offline or our server didn't answer, so this is held on this device. Keep this page open for a minute and it sends itself, or tap Try again now." };
     }
     var status = r.reason === 'rejected' ? "We couldn't accept that, so nothing was saved. Check the answers and try again, or email " + CONTACT_EMAIL + '.'
       : r.reason === 'not_configured' ? "This form isn't connected yet, so nothing was sent. Email " + CONTACT_EMAIL + ' instead.'
