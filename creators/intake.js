@@ -11,6 +11,13 @@
    - sink.ownsQueue:true means the host keeps unsaved rows itself: nothing is queued
      here, and its save() may also answer 'held' (kept by the host, not saved yet).
    - clear(client_id) takes one held row off this device. Delete must call it.
+   - An optional photo (meta.photo: a JPEG Blob made by form.js) goes up first, to the private bucket
+     collective-photos at signup/<client_id>.jpg, with x-upsert: false. The answers carry payload.photo only if
+     that upload really landed (a 409 on that path counts: an earlier try of this same row already put it there).
+     A failed or slow upload (8 s) never stops the answers. The row is banked before the upload. A slow upload is not
+     cut off: if it lands later while the row is still held on this device, the held row gets payload.photo too.
+     Whatever happens, the bucket name is always signup/<the row's client_id>.jpg, so a removal finds it by row.
+     A sink stores the photo only if it has savePhoto(path, blob) answering 'saved'.
    Tests: intake.test.cjs
 ============================================ */
 (function (root) {
@@ -24,6 +31,9 @@
   var MAX_PAYLOAD = 18000;
   var WORKLOADS = ['open', 'some', 'full'];
   var LINK_FIELDS = ['links', 'reel', 'sample_link', 'music_link', 'result_link'];
+  var PHOTO_BUCKET = 'collective-photos';
+  var PHOTO_MAX_BYTES = 2 * 1024 * 1024;                                  // the bucket's own limit (migration 007)
+  var ID_OK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
   var sending = {};   // client_ids being saved right now, shared by every copy of the form on the page
 
@@ -78,6 +88,7 @@
     var key = cfg.key || '';
     var table = cfg.table || 'intake_submissions';
     var timeoutMs = cfg.timeoutMs > 0 ? cfg.timeoutMs : 15000;   // bad signal at an event: give up, keep it here, try again
+    var photoTimeoutMs = cfg.photoTimeoutMs > 0 ? cfg.photoTimeoutMs : 8000;   // a photo never holds the answers up for long
     var later = cfg.setTimeout || root.setTimeout || (typeof setTimeout !== 'undefined' ? setTimeout : null);
     var stop = cfg.clearTimeout || root.clearTimeout || (typeof clearTimeout !== 'undefined' ? clearTimeout : null);
     var doFetch = cfg.fetch || (typeof fetch !== 'undefined' ? fetch.bind(root) : null);
@@ -87,6 +98,7 @@
     var held = queue(function () { return storage; }, queueKey);
     var read = held.read, banked = held.has, unbank = held.drop;
     function bank(row) { if (!owns) held.add(row); }
+    function rebank(row) { if (!owns && banked(row.client_id)) held.write(read().map(function (r) { return r.client_id === row.client_id ? row : r; })); }
     /* The host took over: what an older copy left here loses its contact details now, whatever happens next. */
     if (owns && read().length) held.write(read().map(withoutContact));
 
@@ -127,6 +139,36 @@
       return Promise.race([post, gaveUp]).then(function (r) { if (timer !== null && stop) stop(timer); return r; });
     }
 
+    /* The photo, to signup/<client_id>.jpg. Resolves true only when it really landed; never rejects. */
+    function photoPath(row) { return 'signup/' + row.client_id + '.jpg'; }
+    function isJpeg(photo) { return !!photo && photo.type === 'image/jpeg' && photo.size > 0 && photo.size <= PHOTO_MAX_BYTES; }
+    /* Storage says "already there" as HTTP 409, or (older servers) HTTP 400 with statusCode "409" / "Duplicate" in the body. */
+    function alreadyThere(res) {
+      if (!res) return Promise.resolve(false);
+      if (res.status === 409) return Promise.resolve(true);
+      if (res.status !== 400 || typeof res.json !== 'function') return Promise.resolve(false);
+      return Promise.resolve().then(function () { return res.json(); }).then(function (b) {
+        return !!b && (String(b.statusCode) === '409' || /duplicate|already exists/i.test(String(b.error || '') + ' ' + String(b.message || '')));
+      }).catch(function () { return false; });
+    }
+    /* onLate(true) runs if the upload lands after the 8 s wait was given up. */
+    function putPhoto(row, photo, onLate) {
+      if (!isJpeg(photo) || !ID_OK.test(row.client_id)) return Promise.resolve(false);
+      var path = photoPath(row), timer = null, waited = false;
+      var gaveUp = new Promise(function (done) { if (later) timer = later(function () { waited = true; done(false); }, photoTimeoutMs); });
+      var put = Promise.resolve().then(function () {
+        if (sink) return typeof sink.savePhoto === 'function' ? Promise.resolve(sink.savePhoto(path, photo)).then(function (r) { return r === 'saved'; }) : false;
+        var o = {
+          method: 'POST',
+          headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' },
+          body: photo
+        };
+        return doFetch(url + '/storage/v1/object/' + PHOTO_BUCKET + '/' + path, o).then(function (res) { return res && res.ok ? true : alreadyThere(res); });
+      }).catch(function () { return false; });
+      put.then(function (ok) { if (ok === true && waited && onLate) onLate(); });
+      return Promise.race([put, gaveUp]).then(function (ok) { if (timer !== null && stop) stop(timer); return ok === true; });
+    }
+
     /* Build the row the database accepts. Returns null when the input can never be valid. */
     function buildRow(mode, fields, meta) {
       if (MODES.indexOf(mode) < 0) return null;
@@ -135,6 +177,7 @@
       var payload = {};
       Object.keys(fields).forEach(function (k) {
         if (k === 'website') return;                                    // honeypot never stored
+        if (k === 'photo') return;                                      // set by submit, only after the upload landed
         var v = clean(fields[k]);
         if (v === '' || (Array.isArray(v) && !v.length)) return;
         payload[k] = v;
@@ -162,13 +205,23 @@
       if (!row) return Promise.resolve({ ok: false, queued: false, reason: 'invalid' });
       if (meta && typeof meta.onRow === 'function') meta.onRow(row);
       bank(row);
-      return send(row).then(function (result) {
+      var photo = meta && meta.photo;
+      if (!photo) return send(row).then(settled);
+      sending[row.client_id] = true;                                       // a retry tick must not send it without the photo
+      return putPhoto(row, photo, function () {
+        // Landed after we stopped waiting: a copy still held here goes with the photo next time.
+        if (banked(row.client_id)) { row.payload.photo = photoPath(row); rebank(row); }
+      }).then(function (ok) {
+        if (ok) { row.payload.photo = photoPath(row); rebank(row); }
+        return deliver(row);
+      }).then(function (result) { delete sending[row.client_id]; return settled(result); });
+      function settled(result) {
         if (result === 'saved') { unbank(row.client_id); return { ok: true }; }
         if (result === 'rejected') { unbank(row.client_id); return { ok: false, queued: false, reason: 'rejected' }; }
         // Only say "held on this device" when it really is.
         if (result === 'held') return { ok: false, queued: true };
         return banked(row.client_id) ? { ok: false, queued: true } : { ok: false, queued: false, reason: 'not_stored' };
-      });
+      }
     }
 
     function flush() {

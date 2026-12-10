@@ -14,6 +14,9 @@
    settle() keeps the thank-you true when a held answer is saved later, or deleted.
    handoff:true (the standalone page) keeps the answers in this tab while the person reads the privacy page, and gives
    them back only on a real return from it. Any other load starts clean.
+   "Add a photo" (apply and met, never refer): makePhoto() crops the picked image to a centre square, 640 px at most,
+   and re-encodes it as a JPEG (quality 0.85) through a canvas, which drops its hidden details (location, camera).
+   intake.js uploads it on Send; the answers go through with or without it. The photo is never kept in answers() or a draft.
    Tests: form.test.cjs, form.dom.test.cjs
 ============================================ */
 (function (global) {
@@ -24,15 +27,78 @@
   var HOST_NOTE = 'Saved in the sandbox.';                                  // a host's sink may store elsewhere, so claim less
   var HANDOFF_KEY = 'gn_form_handoff_v1', HANDOFF_MS = 30 * 60 * 1000, RETURN_MS = 20 * 1000;
   var PROMISES = ['consent', 'adult'];                                      // only ever ticked by the person in front of the screen
+  var SANDBOX_PHOTOS = 'gn_sandbox_photos';
+  var PHOTO_SIZE = 640, PHOTO_QUALITY = 0.85, PHOTO_IN_MAX = 30 * 1024 * 1024, PHOTO_OUT_MAX = 2 * 1024 * 1024, PHOTO_WAIT_MS = 10000;
+  var PHOTO_CONSENT = "Your photo is only used in Gas Noir's private crew directory.";
+  var PHOTO_MISSED = "Your photo didn't upload. Everything else is in.";
+
+  /* The centre square of a w x h picture, and its size once shrunk: 640 px at most, never blown up. */
+  function photoBox(w, h, max) {
+    var side = Math.min(w, h);
+    return { sx: Math.floor((w - side) / 2), sy: Math.floor((h - side) / 2), side: side, out: Math.max(1, Math.round(Math.min(side, max || PHOTO_SIZE))) };
+  }
+
+  /* A picked file -> a JPEG Blob ready to upload. Rejects when it can't be read. env lets tests stand in for the browser. */
+  function decodePhoto(file, g) {
+    function asImage() {
+      return new Promise(function (ok, no) {
+        if (!g.URL || !g.Image) return no(new Error('decode'));
+        var src = g.URL.createObjectURL(file), img = new g.Image();
+        img.onload = function () { g.URL.revokeObjectURL(src); ok(img); };
+        img.onerror = function () { g.URL.revokeObjectURL(src); no(new Error('decode')); };
+        img.src = src;
+      });
+    }
+    if (typeof g.createImageBitmap !== 'function') return asImage();
+    return Promise.resolve()
+      .then(function () { return g.createImageBitmap(file, { imageOrientation: 'from-image' }); })
+      .catch(function () { return g.createImageBitmap(file); })
+      .catch(asImage);
+  }
+  function makePhoto(file, env) {
+    env = env || {};
+    var g = env.global || global;
+    return Promise.resolve().then(function () {
+      if (!file || typeof file.size !== 'number' || file.size <= 0 || file.size > PHOTO_IN_MAX) throw new Error('size');
+      if (file.type && !/^image\//i.test(file.type)) throw new Error('type');
+      return (env.decode || decodePhoto)(file, g);
+    }).then(function (img) {
+      var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      if (!(w > 0 && h > 0)) throw new Error('empty');
+      var b = photoBox(w, h, PHOTO_SIZE);
+      var canvas = env.canvas ? env.canvas() : g.document.createElement('canvas');
+      canvas.width = b.out; canvas.height = b.out;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, b.out, b.out);       // a see-through PNG turns white, not black
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, b.sx, b.sy, b.side, b.side, 0, 0, b.out, b.out);
+      if (typeof img.close === 'function') img.close();
+      return new Promise(function (ok, no) {
+        if (typeof canvas.toBlob !== 'function') return no(new Error('encode'));
+        canvas.toBlob(function (blob) {
+          if (blob && blob.type === 'image/jpeg' && blob.size > 0 && blob.size <= PHOTO_OUT_MAX) ok(blob); else no(new Error('encode'));
+        }, 'image/jpeg', PHOTO_QUALITY);
+      });
+    });
+  }
 
   /* Keeps rows in this browser only. Says 'saved' only after reading the row back. */
   function sandboxSink(storage) {
     function store() { return storage || global.localStorage; }
     function list() { try { var v = JSON.parse(store().getItem(SANDBOX_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
     function has(id) { return list().some(function (r) { return r && r.client_id === id; }); }
+    function photos() { try { var v = JSON.parse(store().getItem(SANDBOX_PHOTOS) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
     return {
       note: SANDBOX_NOTE,
       list: list,
+      photos: photos,
+      /* Notes that a photo would have gone up: its path, type and size. The picture itself stays in the page. */
+      savePhoto: function (path, blob) {
+        try {
+          if (!photos().some(function (x) { return x && x.path === path; })) store().setItem(SANDBOX_PHOTOS, JSON.stringify(photos().concat([{ path: path, type: blob.type, bytes: blob.size }])));
+          return Promise.resolve(photos().some(function (x) { return x && x.path === path; }) ? 'saved' : 'retry');
+        } catch (e) { return Promise.resolve('retry'); }
+      },
       save: function (row) {
         try {
           if (!has(row.client_id)) store().setItem(SANDBOX_KEY, JSON.stringify(list().concat([row])));
@@ -70,6 +136,7 @@
 
     var more = $('#gnf-more'), moreBody = $('[data-more-body]'), rolesBox = $('[data-roles]');
     var status = $('#gnf-status'), done = $('#gnf-done'), submitBtn = $('#gnf-submit');
+    var photoSet = $('[data-photo]'), photoBox_ = $('#gnf-photo-box');
 
     /* ---------- draw ---------- */
     function el(tag, cls, text) { var n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
@@ -195,6 +262,63 @@
       });
     }
 
+    /* ---------- the photo: optional, never in answers() or a draft ---------- */
+    var photo = null, photoJob = null, photoTry = 0, photoUrl = '', pic = {};
+    function drawPhoto() {
+      if (!photoBox_) return;
+      empty(photoBox_);
+      pic.input = el('input', 'photo-input'); pic.input.type = 'file'; pic.input.id = 'gnf-photo';
+      pic.input.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif,image/*';
+      pic.input.setAttribute('aria-describedby', 'gnf-photo-note');
+      goNext(pic.input);
+      pic.label = el('label', 'btn-small photo-btn', 'Choose a photo'); pic.label.htmlFor = 'gnf-photo';
+      pic.remove = el('button', 'btn-small', 'Remove photo'); pic.remove.type = 'button'; pic.remove.hidden = true; pic.remove.id = 'gnf-photo-remove';
+      pic.say = el('p', 'help photo-say'); pic.say.setAttribute('role', 'status'); pic.say.id = 'gnf-photo-say';
+      [pic.input, pic.label, pic.remove, pic.say].forEach(function (n) { photoBox_.appendChild(n); });
+      on(pic.input, 'change', pickPhoto);
+      on(pic.remove, 'click', function () { clearPhoto(); pic.input.focus(); });
+    }
+    function photoSay(text, isError) { if (pic.say) { pic.say.textContent = text || ''; pic.say.className = 'help photo-say' + (isError ? ' field-err' : ''); } }
+    function unpreview() {
+      if (photoUrl && global.URL && global.URL.revokeObjectURL) global.URL.revokeObjectURL(photoUrl);
+      photoUrl = '';
+      if (pic.img && pic.img.parentNode) pic.img.parentNode.removeChild(pic.img);   // no picture on the page until there is one
+      pic.img = null;
+      if (pic.remove) pic.remove.hidden = true;
+      if (pic.label) pic.label.textContent = 'Choose a photo';
+    }
+    function clearPhoto() {
+      photoTry++; photo = null; photoJob = null;
+      if (pic.input) pic.input.value = '';
+      unpreview(); photoSay('');
+    }
+    function pickPhoto() {
+      var file = pic.input.files && pic.input.files[0], mine = ++photoTry;
+      photo = null; unpreview();
+      if (!file) { photoJob = null; photoSay(''); return; }
+      photoSay('Getting your photo ready…');
+      photoJob = makePhoto(file).then(function (blob) {
+        if (dead || mine !== photoTry) return;
+        photo = blob;
+        if (global.URL && global.URL.createObjectURL) {
+          photoUrl = global.URL.createObjectURL(blob);
+          pic.img = el('img', 'photo-preview'); pic.img.alt = 'Your photo'; pic.img.src = photoUrl;
+          photoBox_.insertBefore(pic.img, photoBox_.firstChild);
+        }
+        pic.remove.hidden = false; pic.label.textContent = 'Change photo';
+        photoSay('Photo added. It goes with your answers when you tap Send.');
+      }, function () {
+        if (dead || mine !== photoTry) return;
+        photo = null; photoJob = null; pic.input.value = '';
+        photoSay("That photo couldn't be used. Try another one, or send the form without it.", true);
+      });
+    }
+    /* Send waits for a photo still being made, 10 seconds at most. */
+    function photoReady() {
+      if (!photoJob) return Promise.resolve();
+      return Promise.race([photoJob, new Promise(function (done) { global.setTimeout(done, PHOTO_WAIT_MS); })]);
+    }
+
     /* ---------- what shows ---------- */
     function inputs(name) { return [].slice.call(form.querySelectorAll('input,select,textarea')).filter(function (n) { return n.name === name; }); }
     function picked(name) { return inputs(name).filter(function (n) { return n.checked; }).map(function (n) { return n.value; }); }
@@ -213,6 +337,7 @@
       });
       each('[data-field]', function (n) { n.hidden = fields.indexOf(n.getAttribute('data-field')) < 0; });
       rolesBox.hidden = !blocks.length;
+      if (photoSet) photoSet.hidden = mode === 'refer';                    // only the person themselves adds a photo of themselves
       each('[data-group]', function (g) {
         g.hidden = ![].some.call(g.querySelectorAll('[data-field]'), function (n) { return !n.hidden; });
       });
@@ -392,7 +517,14 @@
         lang: opts.lang || (global.navigator || {}).language
       });
       meta.onRow = function (r) { row = r; };
-      capture.submit(mode, f, meta).then(null, function () { return { ok: false, queued: false, reason: 'error' }; }).then(function (r) {
+      /* Tapping Send sends, whatever happens on screen next. A photo still being made is waited for (10 s at most);
+         one taken off or replaced in the meantime is left out. */
+      var gave = false, pickAt = photoTry;
+      var go = function () {
+        if (photo && photoTry === pickAt && sentMode !== 'refer') { meta.photo = photo; gave = true; }
+        return capture.submit(sentMode, f, meta);
+      };
+      (photoJob && !photo ? photoReady().then(go) : go()).then(null, function () { return { ok: false, queued: false, reason: 'error' }; }).then(function (r) {
         if (r.ok && !r.dropped && row && typeof opts.onSaved === 'function') { try { opts.onSaved(row); } catch (err) { /* the host's problem, the row is saved */ } }
         if (dead || mine !== attempt) return;
         busy = false; submitBtn.disabled = false;
@@ -401,7 +533,12 @@
         say('');
         lastReferrer = inputs('referrer')[0].value;
         form.reset(); form.hidden = true;                                   // nothing typed stays behind the thank-you
+        clearPhoto();
         thank(r.dropped ? null : row, sentMode, r, o);
+        if (gave && r.ok && !r.dropped && !(row && row.payload && row.payload.photo)) {
+          var note = $('#gnf-done-note');
+          note.textContent = (note.textContent ? note.textContent + ' ' : '') + PHOTO_MISSED; note.hidden = false;
+        }
         done.hidden = false;
         done.focus();
       });
@@ -430,6 +567,7 @@
     }
     function drawSent(row) {
       var list = $('#gnf-done-list'), lines = row ? C.sentLines(row, I.hideContact) : [];
+      if (row && row.payload && row.payload.photo) lines = lines.concat([['Photo', 'Added']]);
       empty(list);
       lines.forEach(function (l) {
         var line = el('div');
@@ -446,7 +584,7 @@
       Object.keys(start).forEach(function (id) { inputs(id)[0].value = start[id]; });
       var pick = keepReferrer ? who : ref;
       if (mode === 'refer' && pick && C.teamName(pick)) inputs('referrer')[0].value = pick;
-      clearMarks(); unnoteAll(); say(''); drawSent(null); onShow = null;
+      clearMarks(); unnoteAll(); say(''); drawSent(null); onShow = null; clearPhoto();
       keptEmail = ''; lastReferrer = ''; waiting = [];
       $('#gnf-minor').hidden = true;
       attempt++; busy = false; submitBtn.disabled = false;
@@ -484,11 +622,11 @@
     /* Go or Enter in a one-line box moves to the next one. Only the Send button sends. */
     function onKey(e) {
       var t = e.target;
-      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || t.tagName !== 'INPUT') return;
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || t.tagName !== 'INPUT' || t.type === 'file') return;   // Enter on the photo picker opens it
       e.preventDefault();
       if (ticks(t)) return;
       var stops = [].filter.call(form.querySelectorAll('input,select,textarea,button'), function (n) {
-        return !n.disabled && n.name !== 'website' && !n.closest('[hidden]') && !n.closest('.field-note') && (more.open || !moreBody.contains(n));
+        return !n.disabled && n.name !== 'website' && n.type !== 'file' && !n.closest('[hidden]') && !n.closest('.field-note') && (more.open || !moreBody.contains(n));
       });
       var next = stops[stops.indexOf(t) + 1];
       if (next) next.focus();
@@ -543,8 +681,10 @@
       if (tick && global.clearInterval) global.clearInterval(tick);
       listeners.forEach(function (l) { l[0].removeEventListener(l[1], l[2], l[3]); });
       moveables.forEach(function (m) { m.mark.parentNode.insertBefore(m.el, m.mark.nextSibling); m.mark.parentNode.removeChild(m.mark); });
-      clearMarks(); unnoteAll(); drawSent(null); say('');
+      clearMarks(); unnoteAll(); drawSent(null); say(''); clearPhoto();
       each('[data-chips]', empty); each('select[data-options]', empty); empty(rolesBox);
+      if (photoBox_) empty(photoBox_);
+      if (photoSet) photoSet.hidden = false;
       form.reset(); form.hidden = false; done.hidden = true; submitBtn.disabled = false; more.hidden = true;
       main.removeAttribute('data-form-mode');
       if (addedRoot) main.classList.remove('gn-root');
@@ -556,7 +696,7 @@
     if (addedRoot) main.classList.add('gn-root');
 
     rememberPlaces();
-    drawStatic(); drawRoles();
+    drawStatic(); drawRoles(); drawPhoto();
     on(form, 'submit', onSubmit);
     on(form, 'change', onAnswer);
     on(form, 'input', onAnswer);
@@ -586,7 +726,7 @@
     return api;
   }
 
-  var api = { mount: mount, sandboxSink: sandboxSink };
+  var api = { mount: mount, sandboxSink: sandboxSink, makePhoto: makePhoto, photoBox: photoBox, PHOTO_CONSENT: PHOTO_CONSENT, PHOTO_SIZE: PHOTO_SIZE, PHOTO_QUALITY: PHOTO_QUALITY };
   global.GNForm = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

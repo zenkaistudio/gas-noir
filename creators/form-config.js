@@ -24,34 +24,46 @@
   ];
 
   var GENRES = same(['rap', 'drill', 'r&b', 'soul', 'dancehall', 'reggae', 'afrobeats', 'soca', 'pop', 'house', 'gospel', 'other']);
+  /* Optional questions that fill a fact on the person's card in the crew directory (sandbox/build_vault.py CARD_ROWS).
+     Never required. A field in two blocks (genres, software) is asked once. signups.py reads them: EXTRA_FIELDS, GEAR_FIELDS. */
+  var SOFTWARE = { id: 'software', kind: 'chips', label: 'What do you edit on?', options: same(['DaVinci Resolve', 'Premiere Pro', 'Final Cut', 'CapCut', 'After Effects', 'other']) };
+  var PLATFORMS = { id: 'platforms', kind: 'chips', label: 'Which platforms do you run?', options: same(['Instagram', 'TikTok', 'YouTube', 'X', 'Threads', 'Spotify', 'Facebook', 'other']) };
 
   var ROLE_BLOCKS = [
     { id: 'shooters', title: 'Shooting', types: ['videographer', 'photographer', 'music_video_director'], fields: [
       { id: 'shoot_what', kind: 'chips', label: 'What do you shoot?', options: same(['music videos', 'podcasts', 'events', 'commercial', 'short film', 'weddings', 'other']) },
       { id: 'camera', kind: 'text', label: 'Camera', placeholder: 'e.g. Sony FX3' },
       { id: 'lenses', kind: 'text', label: 'Lenses' },
-      { id: 'light_audio_drone', kind: 'text', label: 'Lights, audio, drone' }] },
+      { id: 'light_audio_drone', kind: 'text', label: 'Lights, audio, drone' },
+      SOFTWARE] },
     { id: 'editors', title: 'Editing', types: ['video_editor', 'colourist', 'motion_vfx'], fields: [
       { id: 'edit_what', kind: 'chips', label: 'What do you edit?', options: same(['music videos', 'reels', 'long form', 'podcast', 'commercial', 'other']) },
-      { id: 'software', kind: 'chips', label: 'What do you edit on?', options: same(['DaVinci Resolve', 'Premiere Pro', 'Final Cut', 'CapCut', 'After Effects', 'other']) },
+      SOFTWARE,
       { id: 'turnaround_60s', kind: 'select', label: 'How fast is a 60-second edit?', options: same(['Same day', '1-2 days', '3-5 days', 'A week+']) },
-      { id: 'sample_link', kind: 'url', label: 'Link to one edit' }] },
+      { id: 'sample_link', kind: 'url', label: 'Link to one edit' },
+      { id: 'edit_kit', kind: 'text', label: 'Computer or kit', placeholder: 'e.g. MacBook Pro M2' }] },
     { id: 'sound', title: 'Sound', types: ['audio_engineer', 'producer_dj'], fields: [
       { id: 'sound_what', kind: 'chips', label: 'What do you do with sound?', options: same(['recording', 'mixing + mastering', 'beats', 'DJ sets', 'live sound', 'location sound', 'other']) },
-      { id: 'sound_gear', kind: 'text', label: 'Gear or studio' }] },
+      { id: 'sound_gear', kind: 'text', label: 'Gear or studio' },
+      { id: 'daw', kind: 'chips', label: 'Which DAW do you work in?', options: same(['Pro Tools', 'Logic Pro', 'Ableton Live', 'FL Studio', 'Studio One', 'Reaper', 'Cubase', 'other']) },
+      { id: 'genres', kind: 'chips', label: 'Genres you work in', options: GENRES }] },
     { id: 'artists', title: 'Your music', types: ['musician', 'rapper', 'singer', 'producer_dj'], fields: [
       { id: 'genres', kind: 'chips', label: 'Genres', options: GENRES },
       { id: 'music_link', kind: 'url', label: 'Link to your music' },
-      { id: 'artist_needs', kind: 'chips', label: 'What do you need right now?', options: same(['video', 'marketing', 'photos', 'studio', 'venue', 'styling']) }] },
+      { id: 'artist_needs', kind: 'chips', label: 'What do you need right now?', options: same(['video', 'marketing', 'photos', 'studio', 'venue', 'styling']) },
+      { id: 'performs_live', kind: 'select', label: 'Do you perform live?', options: same(['Yes, often', 'Sometimes', 'Not yet']) }] },
     { id: 'marketers', title: 'Marketing + design', types: ['music_marketing', 'social_manager', 'graphic_designer'], fields: [
       { id: 'market_what', kind: 'chips', label: 'What do you do?', options: same(['release rollout', 'playlist pitching', 'paid ads', 'influencer seeding', 'social media', 'cover art', 'thumbnails', 'branding', 'copywriting', 'press + PR', 'other']) },
       { id: 'genres', kind: 'chips', label: 'Genres you work in', options: GENRES },
       { id: 'result', kind: 'text', label: "One result you're proud of" },
-      { id: 'result_link', kind: 'url', label: 'Link to it' }] },
+      { id: 'result_link', kind: 'url', label: 'Link to it' },
+      PLATFORMS] },
     { id: 'venue', title: 'Your venue', types: ['event_venue'], fields: [
       { id: 'venue_name', kind: 'text', label: 'Venue name' },
       { id: 'venue_uses', kind: 'chips', label: 'What can happen there?', options: same(['shoot', 'party', 'performance', 'podcast', 'other']) },
-      { id: 'venue_capacity', kind: 'text', label: 'How many people fit?', inputmode: 'numeric', placeholder: 'e.g. 120' }] }
+      { id: 'venue_capacity', kind: 'text', label: 'How many people fit?', inputmode: 'numeric', placeholder: 'e.g. 120' }] },
+    { id: 'style', title: 'Style + beauty', types: ['fashion', 'streetwear', 'stylist', 'beauty', 'model'], fields: [
+      { id: 'style_specialty', kind: 'chips', label: "What's your specialty?", options: same(['editorial', 'streetwear', 'music video styling', 'film / TV wardrobe', 'bridal', 'hair', 'makeup', 'nails', 'modelling', 'other']) }] }
   ];
 
   var EVENTS = { 'rdh-2026-11-27': 'Rock Da House', 'rdh-2026-11-28': 'Rock Da House', 'ascential-02': 'Ascential 02' };
@@ -70,7 +82,7 @@
     best_at: 140, want_learn: 200, can_teach: 200, hours_week: 20, work: 1500, reel: 300, worked_with: 500, rates: 120,
     how_know: 200, where_met: 160,
     camera: 120, lenses: 160, light_audio_drone: 160, sample_link: 250, sound_gear: 200, music_link: 250,
-    result: 240, result_link: 250, venue_name: 120, venue_capacity: 20
+    result: 240, result_link: 250, venue_name: 120, venue_capacity: 20, edit_kit: 160
   };
 
   var OPTIONS = {
@@ -118,6 +130,7 @@
   };
   ROLE_BLOCKS.forEach(function (b) { b.fields.forEach(function (f) { NAMES[f.id] = f.label.replace(/\?$/, ''); }); });
   NAMES.sample_link = 'Link to one edit'; NAMES.music_link = 'Music link'; NAMES.result_link = 'Result link'; NAMES.genres = 'Genres';
+  NAMES.daw = 'DAW'; NAMES.platforms = 'Platforms you run'; NAMES.style_specialty = 'Specialty';
 
   function same(list) { return list.map(function (v) { return [v, v === 'r&b' ? 'R&B' : v.charAt(0).toUpperCase() + v.slice(1)]; }); }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
