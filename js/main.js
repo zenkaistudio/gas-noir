@@ -1024,6 +1024,7 @@
     document.querySelectorAll('.newsletter-form').forEach(form => {
       form.removeAttribute('onsubmit');
       form.addEventListener('submit', e => {
+        if (form.hasAttribute('data-signup-active')) return;   // js/signup.js took this form over (fully configured)
         e.preventDefault();
         const input = form.querySelector('input[type="email"]');
         if (!input || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(input.value)) {

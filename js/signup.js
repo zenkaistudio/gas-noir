@@ -1,0 +1,376 @@
+/* ============================================
+   GAS NOIR — Email list signup  →  cap_signups
+   Browser → Supabase Edge Function `capture` (Turnstile + honeypot checked
+   server-side) → table cap_signups. The browser never writes to the table.
+
+   OFF UNTIL FULLY CONFIGURED. While the Turnstile site key or the mailing
+   address below is still a placeholder, this file changes nothing on the page:
+   the forms keep their original email hand-off (js/main.js, js/pages.js).
+   Once configured it takes over any <form data-signup-source="…">, adds the
+   consent box, honeypot and Turnstile slot, and marks the form data-signup-active.
+
+   - The signup is banked in localStorage BEFORE the network call.
+   - The queue clears an item only after a 2xx. It is capped, and retried on
+     page load, when the device comes back online, and every 15 minutes while
+     the tab is visible. Background retries never show a Turnstile challenge.
+   - 3 failed tries in a row → the visitor is offered an email hand-off.
+   - Success is shown only when the server said 2xx. Never faked.
+   Tests: node --test tests/
+============================================ */
+(function (root) {
+  'use strict';
+
+  /* ─── CONFIG (one place to swap) ─────────────────────────────── */
+  var CONFIG = {
+    endpoint: 'https://zvwriojpfjbcyszovggk.supabase.co/functions/v1/capture',
+    siteKey: 'TURNSTILE_SITE_KEY_GND',            // PLACEHOLDER: Cloudflare Turnstile site key (public)
+    mailingAddress: '{{GND_MAILING_ADDRESS}}',     // PLACEHOLDER: Jerome's CASL mailing address
+    site: 'gasnoir.digital',
+    consentVersion: 'gnd-list-2026-12-v1-draft',   // server copy: CONSENT in supabase/functions/capture/handler.ts
+    email: 'jerome.gasnoirdigital@gmail.com',
+    privacyUrl: 'https://gasnoir.digital/privacy-policy'
+  };
+
+  /* DRAFT consent wording (SOP default, not lawyer-reviewed). The server stores its
+     own copy of this exact string per version; tests/signup.test.cjs checks they match. */
+  function consentText(cfg) {
+    cfg = cfg || CONFIG;
+    return 'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ' +
+      'Gas Noir Digital, ' + cfg.mailingAddress + ', ' + cfg.email + '. Privacy policy: ' + cfg.privacyUrl;
+  }
+
+  var QUEUE_KEY = 'gnd_signup_queue_v1';
+  var MAX_QUEUE = 25;                 // oldest dropped past this
+  var MAX_ATTEMPTS = 20;              // background retries before an item is given up
+  var MAX_AGE_MS = 30 * 24 * 3600e3;  // 30 days
+  var TRY_DELAYS = [0, 1500, 4000];   // 3 tries on submit, then offer email
+  var MIN_ELAPSED_MS = 2100;          // server rejects < 2000 ms from form shown to send
+  var RETRY_EVERY_MS = 15 * 60e3;
+  var LOCATIONS = ['hero', 'inline', 'footer', 'popup', 'exit', 'nav', 'sticky'];
+
+  function isPlaceholder(v) { return !v || /^TURNSTILE_SITE_KEY_|^CAPTURE_ENDPOINT_|\{\{/.test(String(v)); }
+  function isConfigured(cfg) {
+    cfg = cfg || CONFIG;
+    return !isPlaceholder(cfg.endpoint) && !isPlaceholder(cfg.siteKey) && !isPlaceholder(cfg.mailingAddress);
+  }
+  function uuid() {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (c && c.randomUUID) return c.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (ch) {
+      var r = (Math.random() * 16) | 0;
+      return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+    });
+  }
+  function str(v, max) { return v === undefined || v === null ? '' : String(v).trim().slice(0, max); }
+  function emailOk(e) { return e.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e); }
+
+  /* The payload the function accepts (minus token + elapsed_ms, added per send), or { error }. */
+  function buildPayload(fields, meta) {
+    fields = fields || {}; meta = meta || {};
+    var email = str(fields.email, 254).toLowerCase();
+    if (!emailOk(email)) return { error: 'email' };
+    if (fields.consent !== true) return { error: 'consent' };
+    var source = str(meta.source, 60).toLowerCase();
+    if (!/^[a-z0-9-]{1,60}$/.test(source)) return { error: 'source' };
+    var p = {
+      site: str(meta.site, 100),
+      client_id: /^[0-9a-f-]{36}$/.test(meta.client_id || '') ? meta.client_id : uuid(),
+      email: email,
+      consent: true,
+      consent_version: str(meta.consentVersion, 40),
+      source: source,
+      location: LOCATIONS.indexOf(meta.location) >= 0 ? meta.location : 'inline',
+      page: str(meta.page || '/', 300),
+      started_at: Number(meta.started_at) || 0,    // when the form was shown; elapsed_ms is measured at each send
+      website: str(fields.website, 200)            // honeypot: the server rejects anything in it
+    };
+    var first = str(fields.first_name, 80);
+    if (first) p.first_name = first;
+    return p;
+  }
+
+  /* 'saved' | 'rejected' | 'retry'. Only 400/422 drop a signup (bad field / honeypot).
+     404 (not deployed), 401/403 (config, Turnstile), 429 (too fast), 5xx keep it queued. */
+  function classify(status) {
+    if (status >= 200 && status < 300) return 'saved';
+    if (status === 400 || status === 422) return 'rejected';
+    return 'retry';
+  }
+
+  function create(cfg) {
+    cfg = cfg || {};
+    var endpoint = cfg.endpoint || '';
+    var doFetch = cfg.fetch || (typeof fetch !== 'undefined' ? fetch.bind(root) : null);
+    var getToken = cfg.getToken || null;
+    var storage = cfg.storage;
+    if (storage === undefined) { try { storage = root.localStorage; } catch (e) { storage = null; } }
+    var now = cfg.now || function () { return Date.now(); };
+    var sleep = cfg.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var timeoutMs = cfg.timeoutMs || 12000;
+    var ready = !!(endpoint && !isPlaceholder(endpoint) && doFetch && getToken);
+
+    function read() {
+      try { var q = JSON.parse(storage.getItem(QUEUE_KEY) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; }
+    }
+    function write(q) {
+      try { q.length ? storage.setItem(QUEUE_KEY, JSON.stringify(q)) : storage.removeItem(QUEUE_KEY); return true; } catch (e) { return false; }
+    }
+    function has(id) { return read().some(function (it) { return it.payload.client_id === id; }); }
+    /* true only if the item really is on the device */
+    function bank(payload) {
+      try {
+        var q = read();
+        if (!q.some(function (it) { return it.payload.client_id === payload.client_id; })) {
+          q.push({ payload: payload, attempts: 0, first_at: now() });
+          while (q.length > MAX_QUEUE) q.shift();
+          if (!write(q)) return false;
+        }
+        return has(payload.client_id);
+      } catch (e) { return false; }
+    }
+    function unbank(id) { write(read().filter(function (it) { return it.payload.client_id !== id; })); }
+    function bump(id) {
+      write(read().map(function (it) { if (it.payload.client_id === id) it.attempts = (it.attempts || 0) + 1; return it; }));
+    }
+
+    function send(payload, tokenOpts) {
+      var timer;
+      return Promise.resolve()
+        .then(function () { return getToken(tokenOpts || {}); })
+        .then(function (token) {
+          if (!token) return 'retry';
+          var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var timeout = new Promise(function (_, reject) {
+            timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, timeoutMs);
+          });
+          var body = {};
+          Object.keys(payload).forEach(function (k) { if (k !== 'started_at') body[k] = payload[k]; });
+          body.elapsed_ms = Math.max(0, Math.round(now() - (payload.started_at || 0)));
+          body.turnstile_token = token;
+          return Promise.race([
+            doFetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+              keepalive: true,
+              signal: ctl ? ctl.signal : undefined
+            }),
+            timeout
+          ]).then(function (res) { clearTimeout(timer); return classify(res.status); });
+        })
+        .catch(function () { clearTimeout(timer); return 'retry'; });
+    }
+
+    /* Resolves { ok:true } | { ok:false, rejected:true } |
+       { ok:false, queued:bool, offerMailto:true } | { ok:false, error } */
+    function submit(fields, meta) {
+      if (!ready) return Promise.resolve({ ok: false, error: 'not-ready' });
+      var payload = buildPayload(fields, meta);
+      if (payload.error) return Promise.resolve({ ok: false, error: payload.error });
+      var banked = bank(payload);
+      var i = 0;
+      // A fast human (autofill) waits out the server's 2 s floor instead of being rejected.
+      var wait = Math.max(0, MIN_ELAPSED_MS - (now() - payload.started_at));
+      function attempt() {
+        return sleep(i === 0 ? Math.max(wait, TRY_DELAYS[0]) : TRY_DELAYS[i]).then(function () { return send(payload); }).then(function (r) {
+          if (r === 'saved') { unbank(payload.client_id); return { ok: true }; }
+          if (r === 'rejected') { unbank(payload.client_id); return { ok: false, rejected: true }; }
+          i++;
+          if (i < TRY_DELAYS.length) return attempt();
+          if (banked) bump(payload.client_id);
+          return { ok: false, queued: banked && has(payload.client_id), offerMailto: true };
+        });
+      }
+      return attempt();
+    }
+
+    /* Resend what earlier visits couldn't deliver, oldest first. Background mode:
+       the token source must give up rather than show a challenge. Returns how many landed. */
+    function flush() {
+      if (!ready) return Promise.resolve(0);
+      var sent = 0;
+      return read().reduce(function (chain, it) {
+        return chain.then(function () {
+          var id = it.payload.client_id;
+          if ((it.attempts || 0) >= MAX_ATTEMPTS || now() - (it.first_at || 0) > MAX_AGE_MS) { unbank(id); return; }
+          return send(it.payload, { background: true }).then(function (r) {
+            if (r === 'retry') { bump(id); return; }
+            unbank(id);
+            if (r === 'saved') sent++;
+          });
+        });
+      }, Promise.resolve()).then(function () { return sent; });
+    }
+
+    return { ready: ready, submit: submit, flush: flush, queued: function () { return read().length; } };
+  }
+
+  var api = {
+    create: create, buildPayload: buildPayload, classify: classify, uuid: uuid,
+    isPlaceholder: isPlaceholder, isConfigured: isConfigured, consentText: consentText,
+    CONFIG: CONFIG, QUEUE_KEY: QUEUE_KEY, MAX_QUEUE: MAX_QUEUE, MAX_ATTEMPTS: MAX_ATTEMPTS, MIN_ELAPSED_MS: MIN_ELAPSED_MS
+  };
+  root.GNDSignup = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+
+  /* ─── PAGE WIRING (only when fully configured) ──────────────── */
+  if (typeof document === 'undefined' || !root.addEventListener) return;
+  if (!isConfigured(CONFIG)) return;   // placeholders still in CONFIG: leave the page exactly as it was
+
+  function el(tag, attrs, text) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text) n.textContent = text;
+    return n;
+  }
+  function loadTurnstile() {
+    if (root.turnstile || document.querySelector('script[data-gnd-turnstile]')) return;
+    var s = el('script', { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', 'data-gnd-turnstile': '' });
+    s.async = true; s.defer = true;
+    document.head.appendChild(s);
+  }
+  function waitForTurnstile(ms) {
+    return new Promise(function (resolve, reject) {
+      var t0 = Date.now();
+      (function poll() {
+        if (root.turnstile && root.turnstile.render) return resolve(root.turnstile);
+        if (Date.now() - t0 > ms) return reject(new Error('turnstile-missing'));
+        setTimeout(poll, 200);
+      })();
+    });
+  }
+  /* One widget per page; a fresh token for every send. In background mode the
+     widget is stopped the moment Cloudflare wants an interaction, so a reader is
+     never shown a challenge they didn't ask for. */
+  function tokenGetter(slot) {
+    var widgetId = null, pending = null, chain = Promise.resolve();
+    function one(opts) {
+      var background = !!(opts && opts.background);
+      return waitForTurnstile(15000).then(function (ts) {
+        return new Promise(function (resolve, reject) {
+          var timer = setTimeout(function () { finish(); reject(new Error('turnstile-timeout')); }, 30000);
+          function finish() { clearTimeout(timer); pending = null; }
+          pending = {
+            background: background,
+            ok: function (t) { finish(); resolve(t); },
+            fail: function (why) { finish(); reject(new Error(why || 'turnstile-error')); }
+          };
+          if (widgetId === null) {
+            widgetId = ts.render(slot, {
+              sitekey: CONFIG.siteKey,
+              execution: 'execute',
+              appearance: 'interaction-only',
+              callback: function (t) { if (pending) pending.ok(t); },
+              'error-callback': function () { if (pending) pending.fail(); },
+              'expired-callback': function () {},
+              'before-interactive-callback': function () {
+                if (pending && pending.background) { ts.reset(widgetId); pending.fail('needs-interaction'); }
+              }
+            });
+          } else {
+            ts.reset(widgetId);
+          }
+          ts.execute(widgetId);
+        });
+      });
+    }
+    return function (opts) { var p = chain.then(function () { return one(opts); }, function () { return one(opts); }); chain = p.catch(function () {}); return p; };
+  }
+
+  function mailtoFor(email) {
+    return 'mailto:' + CONFIG.email + '?subject=' + encodeURIComponent('List signup — gasnoir.digital')
+      + '&body=' + encodeURIComponent('Please add me to the Gas Noir Digital email list: ' + (email || ''));
+  }
+  function say(statusEl, text, mailEmail) {
+    statusEl.textContent = text;
+    if (mailEmail !== undefined) {
+      statusEl.appendChild(document.createTextNode(' '));
+      statusEl.appendChild(el('a', { href: mailtoFor(mailEmail) }, 'Email us to join →'));
+    }
+  }
+  /* Honeypot, consent box (unticked), Turnstile slot, status line. */
+  function addParts(form) {
+    var hp = el('div', { class: 'signup-hp', 'aria-hidden': 'true' });
+    var hpLabel = el('label', null, 'Leave this field empty ');
+    hpLabel.appendChild(el('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off' }));
+    hp.appendChild(hpLabel);
+    var consent = el('label', { class: 'signup-consent' });
+    consent.appendChild(el('input', { type: 'checkbox', name: 'consent', value: 'yes' }));
+    var span = el('span', null, ' ' + consentText(CONFIG).replace(/ Privacy policy: \S+$/, ' '));
+    span.appendChild(el('a', { href: '/privacy-policy' }, 'Privacy policy'));
+    consent.appendChild(span);
+    var slot = el('div', { class: 'signup-turnstile' });
+    var status = el('p', { class: 'signup-status', role: 'status', 'aria-live': 'polite' });
+    [hp, consent, slot, status].forEach(function (n) { form.appendChild(n); });
+    return { slot: slot, status: status };
+  }
+
+  function wire() {
+    var forms = Array.prototype.slice.call(document.querySelectorAll('form[data-signup-source]'));
+    if (!forms.length || typeof fetch === 'undefined') return;
+    var parts = forms.map(addParts);
+    loadTurnstile();
+    var client = create({ endpoint: CONFIG.endpoint, getToken: tokenGetter(parts[0].slot) });
+    if (!client.ready) return;
+
+    forms.forEach(function (form, n) {
+      var shownAt = Date.now();
+      var statusEl = parts[n].status;
+      var btn = form.querySelector('[type="submit"]');
+      form.noValidate = true;
+      form.setAttribute('data-signup-active', '');
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var emailEl = form.querySelector('input[name="email"]');
+        var consentEl = form.querySelector('input[name="consent"]');
+        var firstEl = form.querySelector('input[name="first_name"]');
+        var hpEl = form.querySelector('input[name="website"]');
+        var email = emailEl ? emailEl.value.trim() : '';
+        var bad = false;
+        if (!emailOk(email.toLowerCase())) { if (emailEl) emailEl.style.borderColor = '#e5484d'; bad = true; }
+        else if (emailEl) emailEl.style.borderColor = '';
+        if (firstEl && firstEl.required && !firstEl.value.trim()) { firstEl.style.borderColor = '#e5484d'; bad = true; }
+        else if (firstEl) firstEl.style.borderColor = '';
+        if (bad) { say(statusEl, 'Check the highlighted field.'); return; }
+        if (!consentEl.checked) { say(statusEl, 'Tick the box to join the list.'); consentEl.focus(); return; }
+
+        var label = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+        say(statusEl, 'Sending…');
+        client.submit(
+          { email: email, first_name: firstEl ? firstEl.value : '', consent: true, website: hpEl ? hpEl.value : '' },
+          {
+            site: CONFIG.site, consentVersion: CONFIG.consentVersion,
+            source: form.getAttribute('data-signup-source'),
+            location: form.getAttribute('data-signup-location') || 'inline',
+            page: root.location ? root.location.pathname : '/',
+            started_at: shownAt
+          }
+        ).then(function (r) {
+          if (btn) { btn.disabled = false; btn.textContent = label; }
+          if (r.ok) {
+            form.reset();
+            say(statusEl, form.getAttribute('data-signup-success') || ('You\'re signed up with ' + email + '.'));
+          } else if (r.rejected) {
+            say(statusEl, 'That didn\'t go through. Check your email address, or', email);
+          } else if (r.queued) {
+            say(statusEl, 'We couldn\'t reach our server. Your signup is saved on this device and will send automatically. Or', email);
+          } else {
+            say(statusEl, 'That didn\'t go through, and this browser couldn\'t save it for later.', email);
+          }
+        });
+      });
+    });
+
+    var kick = function () {
+      if (document.visibilityState === 'hidden') return;   // retry only while the visitor is here
+      if (client.queued()) client.flush();
+    };
+    kick();
+    setInterval(kick, RETRY_EVERY_MS);
+    root.addEventListener('online', kick);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -315,6 +315,7 @@
   document.querySelectorAll('.newsletter-form').forEach(form => {
     form.removeAttribute('onsubmit');
     form.addEventListener('submit', e => {
+      if (form.hasAttribute('data-signup-active')) return;   // js/signup.js took this form over (fully configured)
       e.preventDefault();
       if (!requireFields(form)) return;
       window.location.href = mailtoFromForm(form, 'Newsletter signup — gasnoir.digital');

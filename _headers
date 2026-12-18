@@ -1,0 +1,17 @@
+# Security headers — backend standard layer 7 (gasnoir.digital).
+# NOT LIVE on GitHub Pages: Pages ignores this file (and Jekyll skips _-prefixed files).
+# It takes effect only after DNS moves to Cloudflare and the site is served by Cloudflare Pages,
+# or the same values are set as a Cloudflare Transform Rule (Modify Response Header → Set static).
+# CSP ships REPORT-ONLY for one deploy: check the console on every page, then rename to
+# Content-Security-Policy. The two sha256 hashes are the inline scripts in creators/index.html
+# and creators/privacy.html; they change whenever build_live_form.py changes those scripts.
+# Allowlist: Cloudflare Web Analytics, Turnstile, Supabase Gas Noir project (forms + capture fn),
+# Google Calendar booking embed (/book), Google Fonts, jsDelivr (three.js on the home page).
+/*
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://challenges.cloudflare.com https://cdn.jsdelivr.net 'sha256-2QBNYfw/cgNVZG7viYHOuH9DQU21PnInfPBFF8ahjVU=' 'sha256-aYk4ZKtaV8lFn+6+OLrRR8LvfTRwi/Wxk4qviKO3jEs='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://zvwriojpfjbcyszovggk.supabase.co https://cloudflareinsights.com https://static.cloudflareinsights.com https://challenges.cloudflare.com; frame-src https://calendar.google.com https://challenges.cloudflare.com; form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  X-Frame-Options: DENY

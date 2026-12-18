@@ -1165,7 +1165,13 @@ body.bio-page {
   flex-direction: column;
   align-items: center;
   padding: 0;
+  /* style.css hides the system cursor site-wide (body{cursor:none}) for the
+     custom .cursor dot. This page has no .cursor markup, so give the real one back. */
+  cursor: auto;
 }
+
+.bio-page a,
+.bio-page button { cursor: pointer; }
 
 .bio-container {
   width: 100%;

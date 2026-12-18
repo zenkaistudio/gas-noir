@@ -1,0 +1,53 @@
+/* Email list signup add-ons. Every rule targets parts js/signup.js injects (or forms it marks
+   data-signup-active), so nothing here changes a page until the capture is fully configured. */
+form[data-signup-active].newsletter-form { flex-wrap: wrap; }
+form[data-signup-active].newsletter-form .newsletter-input { min-width: 0; }
+
+.signup-consent {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  flex-basis: 100%;
+  margin-top: 0.9rem;
+  text-align: left;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: rgba(250, 249, 246, 0.8);
+  cursor: pointer;
+}
+.signup-consent a { color: inherit; text-decoration: underline; }
+form .signup-consent input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0.1rem 0 0;
+  padding: 0;
+  accent-color: var(--dark, #28282B);
+}
+
+.signup-turnstile { flex-basis: 100%; }
+.signup-turnstile:empty { display: none; }
+
+.signup-status {
+  flex-basis: 100%;
+  margin: 0.6rem 0 0;
+  min-height: 1em;
+  font-size: 0.78rem;
+  text-align: left;
+  color: var(--light, #FAF9F6);
+}
+.signup-status:empty { display: none; }
+.signup-status a { color: inherit; font-weight: 700; text-decoration: underline; }
+
+/* Honeypot: off-screen for people, still in the DOM for bots. */
+.signup-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+/* Home "Let's Build" band is steel blue (#4682B4): light text on it is only 3.9:1.
+   Consent + status sit on a dark panel instead: #FAF9F6 on rgba(40,40,43,.85) over the blue
+   = #2C3640, 11.67:1 (AA small text needs 4.5). */
+.newsletter .signup-consent,
+.newsletter .signup-status {
+  color: var(--light, #FAF9F6);
+  background: rgba(40, 40, 43, 0.85);
+  padding: 0.6rem 0.8rem;
+}

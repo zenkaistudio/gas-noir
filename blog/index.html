@@ -10,6 +10,15 @@
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800;900&family=VT323&family=Bebas+Neue&family=Abril+Fatface&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/style.css" />
   <link rel="stylesheet" href="/css/pages.css" />
+  <link rel="stylesheet" href="/css/signup.css" />
+  <link rel="canonical" href="https://gasnoir.digital/blog/" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta property="og:image" content="https://gasnoir.digital/assets/og-default.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Gas Noir Digital" />
+  <meta name="twitter:card" content="summary_large_image" />
 </head>
 <body class="page-inner">
 
@@ -124,7 +133,7 @@
       <span class="section-eyebrow reveal">Stay Sharp</span>
       <h2 class="section-title-md reveal">Get the Good Stuff<br><em>In Your Inbox</em></h2>
       <p class="section-body reveal" style="margin:0 auto 2rem;text-align:center;">Strategy breakdowns, case studies, and resources — not the fluffy stuff. One email a week, unsubscribe anytime.</p>
-      <form class="newsletter-form reveal" style="max-width:480px;margin:0 auto;">
+      <form class="newsletter-form reveal" style="max-width:480px;margin:0 auto;" data-signup-source="blog-newsletter" data-signup-location="inline">
         <input class="newsletter-input" type="email" name="email" placeholder="Your Email" aria-label="Email address" required />
         <button class="newsletter-btn" type="submit">Subscribe</button>
       </form>
@@ -183,5 +192,8 @@
   </footer>
 
   <script src="/js/pages.js"></script>
+  <script src="/js/signup.js"></script>
+  <!-- Cloudflare Web Analytics (gasnoir.digital) -->
+  <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
 </body>
 </html>

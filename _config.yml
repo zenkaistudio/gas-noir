@@ -1,0 +1,5 @@
+# GitHub Pages (Jekyll) build settings. Only used to keep server-side source and tests
+# off the public site. Files starting with _ (like _headers) are skipped by Jekyll anyway.
+exclude:
+  - supabase
+  - tests
