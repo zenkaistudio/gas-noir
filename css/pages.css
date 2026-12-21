@@ -1185,13 +1185,10 @@ body.bio-page {
 }
 
 .bio-logo {
-  width: 72px;
   height: 72px;
+  width: auto;
   margin: 0 auto 20px;
   display: block;
-  border-radius: 50%;
-  border: 1px solid rgba(70,130,180,0.3);
-  object-fit: cover;
 }
 
 .bio-name {

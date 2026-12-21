@@ -101,15 +101,14 @@
 }
 
 .loader-icon-wrap {
-  margin-bottom: 2rem;
+  margin-bottom: 3rem;
 }
 
 .loader-icon {
+  /* Clean brand-kit tile (transparent corners): 1.5x the old visible tile */
   height: clamp(60px, 9vw, 110px);
   width: auto;
   display: block;
-  /* Clip to just the dark rounded square, remove background bleed */
-  clip-path: inset(6% 4% 28% 4% round 18px);
 }
 
 /* ─── LOADER FONT-CYCLING BRAND NAME ─── */
@@ -1915,10 +1914,9 @@ footer {
 
 /* ─── FOOTER LOGO IMAGE ─── */
 .footer-logo-img {
-  height: 60px;
+  height: 88px;
   width: auto;
   display: block;
-  border-radius: 10px;
   margin-bottom: 1.25rem;
 }
 
