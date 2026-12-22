@@ -20,11 +20,10 @@
      real email hand-off — never a fake "sent" confirmation.
   ──────────────────────────────────────────────────────────────── */
   const GND = {
-    email:        'hello@gasnoir.digital',
+    email:        'jerome.gasnoirdigital@gmail.com',
     supabaseUrl:  'https://zvwriojpfjbcyszovggk.supabase.co',
     supabaseKey:  'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC',
-    captureTable: 'gnd_site_requests',
-    optinFormUrl: ''    // free guide opt-in — not wired yet
+    captureTable: 'gnd_site_requests'
   };
   window.GND_CONFIG = GND;
 
@@ -38,7 +37,9 @@
   function formFields(form) {
     const out = {};
     form.querySelectorAll('input, select, textarea').forEach(el => { if (el.name) out[el.name] = el.value; });
-    out.referrer = document.referrer || '';
+    out.referrer = window.GNDCapture && window.GNDCapture.sourceOf
+      ? window.GNDCapture.sourceOf(window.location.search, document.referrer)
+      : (document.referrer || '').slice(0, 600);
     return out;
   }
 
@@ -294,32 +295,29 @@
     });
   }
 
-  /* ─── OPT-IN FORM ─── */
-  const optinForm = document.querySelector('.js-optin-form');
-  if (optinForm) {
-    optinForm.addEventListener('submit', e => {
-      e.preventDefault();
-      if (!requireFields(optinForm)) return;
-
-      if (GND.optinFormUrl) {
-        window.location.href = GND.optinFormUrl;
-        return;
-      }
-
-      /* Capture the address for real before sending anyone to a thank-you page. */
-      window.location.href = mailtoFromForm(optinForm, 'Send me the free guide — gasnoir.digital');
-    });
-  }
-
-  /* ─── NEWSLETTER FORMS (home + blog) ─── */
-  document.querySelectorAll('.newsletter-form').forEach(form => {
-    form.removeAttribute('onsubmit');
+  /* ─── EMAIL FORMS (guide waitlist + blog) ─── */
+  const wire = (form, opts) => {
+    if (window.GNDCapture && window.GNDCapture.wireForm) {
+      window.GNDCapture.wireForm(form, capture, Object.assign({ mailTo: GND.email }, opts));
+      return;
+    }
+    /* capture.js didn't load: hand off to email, never let the browser submit to nowhere. */
     form.addEventListener('submit', e => {
-      if (form.hasAttribute('data-signup-active')) return;   // js/signup.js took this form over (fully configured)
+      if (form.hasAttribute('data-signup-active')) return;
       e.preventDefault();
-      if (!requireFields(form)) return;
-      window.location.href = mailtoFromForm(form, 'Newsletter signup — gasnoir.digital');
+      form.querySelector('[type="submit"]').textContent = 'Opening your email…';
+      window.location.href = mailtoFromForm(form, opts.mailSubject);
     });
-  });
+  };
+  document.querySelectorAll('.js-optin-form').forEach(form => wire(form, {
+    kind: 'optin',
+    success: "You're on the list. We'll email you the day it's out.",
+    mailSubject: 'Free guide list, gasnoir.digital'
+  }));
+  document.querySelectorAll('.newsletter-form').forEach(form => wire(form, {
+    kind: 'newsletter',
+    success: "You're on the list.",
+    mailSubject: 'Newsletter signup, gasnoir.digital'
+  }));
 
 })();

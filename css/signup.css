@@ -1,7 +1,12 @@
 /* Email list signup add-ons. Every rule targets parts js/signup.js injects (or forms it marks
    data-signup-active), so nothing here changes a page until the capture is fully configured. */
-form[data-signup-active].newsletter-form { flex-wrap: wrap; }
-form[data-signup-active].newsletter-form .newsletter-input { min-width: 0; }
+form[data-signup-active].newsletter-form,
+.newsletter-form:has(.form-status) { flex-wrap: wrap; }
+form[data-signup-active].newsletter-form .newsletter-input,
+.newsletter-form:has(.form-status) .newsletter-input { min-width: 0; }
+.newsletter-form .form-status { flex: 1 0 100%; margin: 0; font-size: 0.95rem; line-height: 1.6; text-align: left; color: rgba(250,249,246,0.8); }
+.newsletter-form .form-status:not(:empty) { margin-top: 14px; }
+.form-status a { color: inherit; text-decoration: underline; }
 
 .signup-consent {
   display: flex;

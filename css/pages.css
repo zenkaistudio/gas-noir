@@ -1154,6 +1154,11 @@ h3.booking-form-title { margin-top: 0; font-weight: 400; }
   border-radius: 0;
 }
 
+.optin-form .btn-primary { justify-content: center; border: 0; font-family: 'Montserrat', sans-serif; cursor: inherit; }
+.optin-form .btn-primary:disabled { opacity: 0.6; }
+.optin-label { font-size: 0.9rem; font-weight: 600; margin-bottom: -6px; }
+.optin-form .form-status:empty { margin-top: -14px; } /* stays in the page so screen readers announce it */
+.optin-form .form-status a { color: inherit; text-decoration: underline; }
 .optin-form input:focus { border-color: var(--blue); }
 .optin-form input::placeholder { color: rgba(250,249,246,0.28); }
 

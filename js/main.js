@@ -1013,33 +1013,36 @@
   });
 
   /* ─── NEWSLETTER ───────────────────────────────────────────────
-     Was onsubmit="return false;" — the field collected an address
-     and threw it away. Hands off to a real email until a form
-     backend URL is set below.
+     Saves to the same table as the inner pages (js/capture.js).
+     Same project and publishable key as js/pages.js; a test checks they match.
   ──────────────────────────────────────────────────────────────── */
   function initNewsletter() {
-    const EMAIL    = 'hello@gasnoir.digital';
-    const FORM_URL = '';   // Google Form — newsletter/lead capture
-
-    document.querySelectorAll('.newsletter-form').forEach(form => {
-      form.removeAttribute('onsubmit');
-      form.addEventListener('submit', e => {
-        if (form.hasAttribute('data-signup-active')) return;   // js/signup.js took this form over (fully configured)
+    const lib = window.GNDCapture;
+    if (!lib || !lib.wireForm) {
+      /* capture.js didn't load: hand off to email, never let the browser submit to nowhere. */
+      document.querySelectorAll('.newsletter-form').forEach(form => form.addEventListener('submit', e => {
+        if (form.hasAttribute('data-signup-active')) return;
         e.preventDefault();
-        const input = form.querySelector('input[type="email"]');
-        if (!input || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(input.value)) {
-          if (input) input.style.borderColor = '#e5484d';
-          return;
-        }
-        input.style.borderColor = '';
-
-        if (FORM_URL) { window.location.href = FORM_URL; return; }
-
-        window.location.href = `mailto:${EMAIL}`
-          + `?subject=${encodeURIComponent('Newsletter signup — gasnoir.digital')}`
-          + `&body=${encodeURIComponent('Please add me to the list: ' + input.value)}`;
-      });
+        form.querySelector('[type="submit"]').textContent = 'Opening your email…';
+        window.location.href = 'mailto:jerome.gasnoirdigital@gmail.com?subject=' +
+          encodeURIComponent('Newsletter signup, gasnoir.digital') +
+          '&body=' + encodeURIComponent('Email: ' + form.querySelector('[name="email"]').value);
+      }));
+      return;
+    }
+    const capture = lib.create({
+      url: 'https://zvwriojpfjbcyszovggk.supabase.co',
+      key: 'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC',
+      table: 'gnd_site_requests'
     });
+    if (capture.ready) capture.flush();
+    document.querySelectorAll('.newsletter-form').forEach(form => lib.wireForm(form, capture, {
+      kind: 'newsletter',
+      success: "Got it. We'll reach out.",
+      note: 'From the home page, which says "Drop your email and we\'ll reach out." They expect a reply.',
+      mailTo: 'jerome.gasnoirdigital@gmail.com',
+      mailSubject: 'Newsletter signup, gasnoir.digital'
+    }));
   }
 
 })();
