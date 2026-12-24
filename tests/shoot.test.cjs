@@ -1,17 +1,23 @@
 /* node --test tests/   Pure rules of the shoot form: what gets accepted and what lands in gnd_site_requests. */
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
 const S = require('../shoot/shoot.js');
 
 const good = { session: 'hour', times: ['morning', 'evening'], name: ' Ada Lovelace ', email: 'ada@example.com', phone: '416 555 0123',
   instagram: '@ada', want: 'Headshots', photo_ok: false, who: 'adult', code: '' };
 const mk = (o) => S.build(Object.assign({}, good, o));
 
-test('prices and wording match what Jerome gave', () => {
+test('no price is public until Jerome confirms them (Dec 24: "hide prices until we confirm hours and stuff")', () => {
+  for (const f of ['index.html', 'shoot.js', 'shoot.css']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../shoot', f), 'utf8'), /\$\s?\d{2}/, f);
+  }
+  assert.match(fs.readFileSync(path.join(__dirname, '../shoot/index.html'), 'utf8'), /We&rsquo;re still confirming prices/);
+});
+
+test('session wording matches what Jerome gave', () => {
   assert.deepStrictEqual(Object.keys(S.SESSIONS), ['stills', 'hour', 'shorts']);
-  assert.strictEqual(S.SESSIONS.stills.price, '$50');
-  assert.strictEqual(S.SESSIONS.hour.price, '$100');
-  assert.strictEqual(S.SESSIONS.shorts.price, '$250');
   assert.match(S.SESSIONS.stills.what, /stills/i);
   assert.match(S.SESSIONS.hour.what, /one hour.*stills.*short video/i);
   assert.match(S.SESSIONS.shorts.what, /two edited shorts.*edited photos/i);
@@ -22,10 +28,10 @@ test('a paid request lands in the right columns', () => {
   assert.strictEqual(r.name, 'Ada Lovelace');
   assert.strictEqual(r.email, 'ada@example.com');
   assert.strictEqual(r.business, '@ada');
-  assert.strictEqual(r.budget, '$100');
-  assert.match(r.service, /^Jan 17 shoot: \$100/);
+  assert.strictEqual(r.budget, undefined);
+  assert.match(r.service, /^Jan 17 shoot: The hour\. One hour/);
   assert.strictEqual(r.times, 'Morning, Evening');
-  assert.match(r.message, /PAID SESSION/);
+  assert.match(r.message, /^PAID SESSION, The hour \(no price shown when they signed up\)$/m);
   assert.match(r.message, /Phone: 416 555 0123/);
   assert.match(r.message, /Wants: Headshots/);
   assert.match(r.message, /Photo use: NO/);
