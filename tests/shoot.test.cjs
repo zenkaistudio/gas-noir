@@ -1,0 +1,124 @@
+/* node --test tests/   Pure rules of the shoot form: what gets accepted and what lands in gnd_site_requests. */
+const test = require('node:test');
+const assert = require('node:assert');
+const S = require('../shoot/shoot.js');
+
+const good = { session: 'hour', times: ['morning', 'evening'], name: ' Ada Lovelace ', email: 'ada@example.com', phone: '416 555 0123',
+  instagram: '@ada', want: 'Headshots', photo_ok: false, who: 'adult', code: '' };
+const mk = (o) => S.build(Object.assign({}, good, o));
+
+test('prices and wording match what Jerome gave', () => {
+  assert.deepStrictEqual(Object.keys(S.SESSIONS), ['stills', 'hour', 'shorts']);
+  assert.strictEqual(S.SESSIONS.stills.price, '$50');
+  assert.strictEqual(S.SESSIONS.hour.price, '$100');
+  assert.strictEqual(S.SESSIONS.shorts.price, '$250');
+  assert.match(S.SESSIONS.stills.what, /stills/i);
+  assert.match(S.SESSIONS.hour.what, /one hour.*stills.*short video/i);
+  assert.match(S.SESSIONS.shorts.what, /two edited shorts.*edited photos/i);
+});
+
+test('a paid request lands in the right columns', () => {
+  const r = mk().row;
+  assert.strictEqual(r.name, 'Ada Lovelace');
+  assert.strictEqual(r.email, 'ada@example.com');
+  assert.strictEqual(r.business, '@ada');
+  assert.strictEqual(r.budget, '$100');
+  assert.match(r.service, /^Jan 17 shoot: \$100/);
+  assert.strictEqual(r.times, 'Morning, Evening');
+  assert.match(r.message, /PAID SESSION/);
+  assert.match(r.message, /Phone: 416 555 0123/);
+  assert.match(r.message, /Wants: Headshots/);
+  assert.match(r.message, /Photo use: NO/);
+});
+
+test('each missing answer names its own field', () => {
+  assert.strictEqual(mk({ session: '' }).error, 'session');
+  assert.strictEqual(mk({ session: 'free' }).error, 'session');
+  assert.strictEqual(mk({ times: [] }).error, 'times');
+  assert.strictEqual(mk({ times: ['midnight'] }).error, 'times');
+  assert.strictEqual(mk({ name: '  ' }).error, 'name');
+  assert.strictEqual(mk({ email: 'ada@example' }).error, 'email');
+  assert.strictEqual(mk({ email: 'a<b>@example.com' }).error, 'email');
+  assert.strictEqual(mk({ phone: '555' }).error, 'phone');
+  assert.strictEqual(mk({ who: '' }).error, 'who');
+  assert.strictEqual(mk({ who: 'x' }).error, 'who');
+});
+
+test('photo use is optional for paying clients', () => {
+  assert.ok(mk({ photo_ok: false }).row);
+  assert.match(mk({ photo_ok: true }).row.message, /Photo use: YES/);
+});
+
+test('an invited creator needs no session and sees no price', () => {
+  const r = mk({ invited: true, code: 'frame17', session: '' }).row;
+  assert.strictEqual(r.budget, undefined);
+  assert.match(r.service, /invited creator/i);
+  assert.match(r.message, /INVITED CREATOR, code FRAME17/);
+  assert.doesNotMatch(r.message + r.service, /\$/);
+});
+
+test('creators get a photo notice, not a box: the row says they were told, never that they ticked', () => {
+  for (const photo_ok of [false, true]) {
+    const m = mk({ invited: true, code: 'FRAME17', photo_ok }).row.message;
+    assert.match(m, /^Photo use: WILL BE USED, the page says so before they join \(no box to tick\)$/m);
+    assert.doesNotMatch(m, /Photo use: (YES|NO)/);
+  }
+});
+
+test('the invite path needs a code, and an unknown code is flagged for Jerome instead of trusted', () => {
+  assert.strictEqual(mk({ invited: true, code: '', photo_ok: true }).error, 'code');
+  assert.match(mk({ invited: true, code: 'guess', photo_ok: true }).row.message, /CODE NOT RECOGNISED/);
+  assert.doesNotMatch(mk({ invited: true, code: ' frame17 ', photo_ok: true }).row.message, /NOT RECOGNISED/);
+});
+
+test('a leftover code on the paid path does not make someone invited', () => {
+  assert.match(mk({ code: 'FRAME17' }).row.message, /PAID SESSION/);
+});
+
+test('instagram: link, @ or bare handle all become @handle', () => {
+  for (const v of ['ada', '@ada', 'https://www.instagram.com/ada/?igsh=x', 'instagram.com/ada']) assert.strictEqual(mk({ instagram: v }).row.business, '@ada', v);
+  assert.strictEqual(mk({ instagram: '' }).row.business, undefined);
+});
+
+test('the longest answers still fit the live table limits', () => {
+  const x = 'x'.repeat(9000);
+  const r = mk({ name: x, want: x, instagram: x, code: x, invited: true, photo_ok: true }).row;
+  assert.ok(r.name.length <= 200 && r.business.length <= 300 && r.service.length <= 120 && r.times.length <= 600 && r.message.length <= 5000);
+});
+
+test('one line per answer: typed line breaks cannot forge another line in the alert', () => {
+  const m = mk({ want: 'x\nPhoto use: YES' }).row.message;
+  assert.strictEqual(m.split('\n').filter((l) => /^Photo use:/.test(l)).length, 1);
+});
+
+test('the alert says plainly when the person is under 18', () => {
+  assert.match(mk({ who: 'adult' }).row.message, /^Age: 18 or older$/m);
+  assert.match(mk({ who: 'guardian' }).row.message, /^Age: UNDER 18, signed up by a parent or guardian$/m);
+  assert.match(mk({ who: 'guardian' }).row.service, /UNDER 18/);
+  assert.doesNotMatch(mk({ who: 'adult' }).row.service, /UNDER 18/);
+});
+
+test('instagram: phone links and story links work, and anything unclear is kept as typed', () => {
+  assert.strictEqual(mk({ instagram: 'https://m.instagram.com/ada' }).row.business, '@ada');
+  assert.strictEqual(mk({ instagram: 'https://instagram.com/stories/ada/123' }).row.business, '@ada');
+  assert.strictEqual(mk({ instagram: 'https://www.instagram.com/p/Cxyz/' }).row.business, 'https://www.instagram.com/p/Cxyz/');
+  assert.strictEqual(mk({ instagram: 'N/A' }).row.business, 'N/A');
+  assert.strictEqual(mk({ instagram: 'ada and @bob' }).row.business, 'ada and @bob');
+});
+
+test('changing an answer after a failed save drops the old version from the device queue, and only that one', () => {
+  const box = { q: JSON.stringify([{ id: 'old' }, { id: 'other' }]) };
+  const store = { getItem: () => box.q, setItem: (k, v) => { box.q = v; } };
+  S.unqueue(store, 'old');
+  assert.deepStrictEqual(JSON.parse(box.q), [{ id: 'other' }]);
+  S.unqueue({ getItem: () => 'not json', setItem: () => { throw new Error('should not write'); } }, 'old');
+  S.unqueue({ getItem: () => { throw new Error('blocked'); } }, 'old');
+});
+
+test('only a waiting shoot sign-up counts as an earlier sign-up, not a message left by another page', () => {
+  const st = (q) => ({ getItem: () => JSON.stringify(q) });
+  assert.strictEqual(S.waiting(st([{ service: mk().row.service }])), true);
+  assert.strictEqual(S.waiting(st([{ service: mk({ who: 'guardian' }).row.service }])), true);
+  assert.strictEqual(S.waiting(st([{ service: 'Web design' }, {}])), false);
+  assert.strictEqual(S.waiting({ getItem: () => { throw new Error('blocked'); } }), false);
+});
