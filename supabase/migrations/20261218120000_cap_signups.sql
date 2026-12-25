@@ -19,13 +19,23 @@ create table if not exists public.cap_signups (
   location          text not null default 'inline'
                     check (location in ('hero','inline','footer','popup','exit','nav','sticky')),
   page              text not null check (char_length(page) between 1 and 300),
-  doi_confirmed_at  timestamptz,                                  -- double opt-in click (set by the email tool sync)
+  src               text check (src is null or src ~ '^[a-z0-9-]{1,40}$'),  -- ?src=ig-bio on the link they came through
+  doi_confirmed_at  timestamptz,                                  -- opened the link in the guide email, so the address is real
 
   -- email-tool sync: 'held' = no email tool yet (sync OFF), 'pending' = waiting to sync
   sync_status       text not null default 'held' check (sync_status in ('held','pending','synced','failed')),
   sync_attempts     integer not null default 0 check (sync_attempts >= 0),
   synced_at         timestamptz,
   sync_error        text check (sync_error is null or char_length(sync_error) <= 500),
+
+  -- free guide email (source 'free-guide' only)
+  guide_status      text not null default 'none' check (guide_status in ('none','pending','sending','sent','failed')),
+  guide_attempts    integer not null default 0 check (guide_attempts between 0 and 5),
+  guide_claimed_at  timestamptz,
+  guide_sent_at     timestamptz,
+  guide_message_id  text,
+  guide_send_key    uuid not null default gen_random_uuid(),      -- sent to Brevo so one send can't go out twice
+  guide_token       uuid unique,                                  -- the code in the emailed link; no personal details
 
   -- suppression
   unsubscribed_at   timestamptz,
@@ -35,15 +45,61 @@ create table if not exists public.cap_signups (
 );
 
 comment on table public.cap_signups is
-  'Email list signups + consent records. Written only by edge function capture. Email tool (MailerLite, not set up yet) becomes the list of record; this table is the buffer + consent record.';
+  'Email list signups + consent records. Written only by edge function capture. Brevo sends the guide follow-ups; this table is the consent record.';
 
 create index if not exists cap_signups_site_email_idx on public.cap_signups (site, lower(email));
 create index if not exists cap_signups_sync_idx on public.cap_signups (sync_status, created_at)
   where sync_status in ('pending','failed');
 
+create index if not exists cap_signups_guide_idx on public.cap_signups (created_at)
+  where guide_status in ('pending','sending');
+create index if not exists cap_signups_guide_claimed_idx on public.cap_signups (guide_claimed_at)
+  where guide_claimed_at is not null;
+
 alter table public.cap_signups enable row level security;
 revoke all on table public.cap_signups from anon, authenticated;
+grant select, insert, update on table public.cap_signups to service_role;   -- the functions' key; Supabase no longer adds this by default everywhere
 -- Intentionally NO policies. service_role (used by the function) bypasses RLS.
+
+-- Takes one guide email for sending, or returns nothing. Every send goes through here, so two
+-- runs can't both take a row and the limits hold: 3 a day per address, 250 a day in total
+-- (Brevo's free plan stops at 300). Over the address limit: no email. Over the total: it waits.
+create or replace function public.guide_claim(p_id uuid)
+returns setof public.cap_signups
+language plpgsql set search_path = '' as $$
+declare
+  r public.cap_signups;
+begin
+  perform pg_advisory_xact_lock(hashtext('guide_claim'));   -- one claim at a time
+  select * into r from public.cap_signups where id = p_id;
+  if not found or r.guide_attempts >= 5 or r.unsubscribed_at is not null
+     or not (r.guide_status = 'pending'
+             or (r.guide_status = 'sending' and r.guide_claimed_at < now() - interval '10 minutes')) then
+    return;
+  end if;
+  if (select count(*) from public.cap_signups c
+      where c.site = r.site and c.id <> r.id
+        and regexp_replace(lower(c.email), '\+[^@]*@', '@') = regexp_replace(lower(r.email), '\+[^@]*@', '@')   -- ada+1@ is ada@
+        and c.guide_claimed_at > now() - interval '24 hours') >= 3 then
+    update public.cap_signups set guide_status = 'none' where id = p_id;
+    return;
+  end if;
+  if (select count(*) from public.cap_signups c
+      where c.id <> r.id and c.guide_claimed_at > now() - interval '24 hours') >= 250 then
+    return;
+  end if;
+  return query
+    update public.cap_signups
+    set guide_status = 'sending', guide_attempts = guide_attempts + 1, guide_claimed_at = now()
+    where id = p_id
+    returning *;
+end $$;
+revoke all on function public.guide_claim(uuid) from public, anon, authenticated;
+grant execute on function public.guide_claim(uuid) to service_role;
+
+-- Private folder for the PDF. Readers get a link that expires.
+insert into storage.buckets (id, name, public) values ('guides', 'guides', false)
+on conflict (id) do nothing;
 
 -- Post-apply proof (run with the PUBLISHABLE key, all must fail / return nothing):
 --   POST   /rest/v1/cap_signups          → 401/403 (42501)

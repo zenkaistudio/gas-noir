@@ -159,7 +159,7 @@
       btn.textContent = 'Saving…';
       say('');
       return client.submit(opts.kind, {
-        name: value('name'), email: email, website: value('website'), message: opts.note,
+        name: value('name') || value('first_name'), email: email, website: value('website'), message: opts.note,
         referrer: sourceOf(view.location && view.location.search, doc.referrer)
       }, last.id).then(function (r) {
         busy = false;

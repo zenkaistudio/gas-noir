@@ -15,6 +15,14 @@
      the tab is visible. Background retries never show a Turnstile challenge.
    - 3 failed tries in a row → the visitor is offered an email hand-off.
    - Success is shown only when the server said 2xx. Never faked.
+   - If our service is down, one row also goes where Jerome's alert looks (js/capture.js).
+
+   Form attributes:
+   - data-signup-consent="…"  the wording to show and record (CONSENT below). Default: the list.
+   - data-signup-unlock       this form opens something. It fires `gnd:signup` once the sign-up is
+     saved, or after 6 s if it is safely kept on the device, so a slow server never locks anyone out.
+     It waits while Cloudflare asks "are you a person": opening would hide that box.
+     It can fire twice: `saved` turns true and the PDF link arrives when the slow answer does.
    Tests: node --test tests/
 ============================================ */
 (function (root) {
@@ -23,19 +31,25 @@
   /* ─── CONFIG (one place to swap) ─────────────────────────────── */
   var CONFIG = {
     endpoint: 'https://zvwriojpfjbcyszovggk.supabase.co/functions/v1/capture',
-    siteKey: 'TURNSTILE_SITE_KEY_GND',            // PLACEHOLDER: Cloudflare Turnstile site key (public)
-    mailingAddress: '{{GND_MAILING_ADDRESS}}',     // PLACEHOLDER: Jerome's CASL mailing address
+    siteKey: '0x4AAAAAAG-0anzCGSSw1_Pw',            // Cloudflare Turnstile site key (public)
+    mailingAddress: '3 Summerland Terrace, Etobicoke, ON M9A 0B4',     // CASL mailing address
     site: 'gasnoir.digital',
     consentVersion: 'gnd-list-2026-12-v1-draft',   // server copy: CONSENT in supabase/functions/capture/handler.ts
     email: 'jerome.gasnoirdigital@gmail.com',
-    privacyUrl: 'https://gasnoir.digital/privacy-policy'
+    privacyUrl: 'https://gasnoir.digital/privacy-policy',
+    // Where Jerome's alert looks, for when our own service is down. Public key, same as js/pages.js.
+    leads: { url: 'https://zvwriojpfjbcyszovggk.supabase.co', key: 'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC', table: 'gnd_site_requests' }
   };
 
   /* DRAFT consent wording (SOP default, not lawyer-reviewed). The server stores its
      own copy of this exact string per version; tests/signup.test.cjs checks they match. */
-  function consentText(cfg) {
+  var CONSENT = {
+    'gnd-list-2026-12-v1-draft': 'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ',
+    'gnd-guide-2026-12-v1-draft': 'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. '
+  };
+  function consentText(cfg, version) {
     cfg = cfg || CONFIG;
-    return 'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ' +
+    return CONSENT[version || CONFIG.consentVersion] +
       'Gas Noir Digital, ' + cfg.mailingAddress + ', ' + cfg.email + '. Privacy policy: ' + cfg.privacyUrl;
   }
 
@@ -46,6 +60,7 @@
   var TRY_DELAYS = [0, 1500, 4000];   // 3 tries on submit, then offer email
   var MIN_ELAPSED_MS = 2100;          // server rejects < 2000 ms from form shown to send
   var RETRY_EVERY_MS = 15 * 60e3;
+  var OPEN_ANYWAY_MS = 6000;
   var LOCATIONS = ['hero', 'inline', 'footer', 'popup', 'exit', 'nav', 'sticky'];
 
   function isPlaceholder(v) { return !v || /^TURNSTILE_SITE_KEY_|^CAPTURE_ENDPOINT_|\{\{/.test(String(v)); }
@@ -86,6 +101,7 @@
     };
     var first = str(fields.first_name, 80);
     if (first) p.first_name = first;
+    if (/^[a-z0-9-]{1,40}$/.test(meta.src || '')) p.src = meta.src;
     return p;
   }
 
@@ -133,12 +149,13 @@
       write(read().map(function (it) { if (it.payload.client_id === id) it.attempts = (it.attempts || 0) + 1; return it; }));
     }
 
+    /* Resolves { state: 'saved' | 'rejected' | 'retry', data: the server's answer when saved } */
     function send(payload, tokenOpts) {
       var timer;
       return Promise.resolve()
         .then(function () { return getToken(tokenOpts || {}); })
         .then(function (token) {
-          if (!token) return 'retry';
+          if (!token) return { state: 'retry' };
           var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
           var timeout = new Promise(function (_, reject) {
             timer = setTimeout(function () { if (ctl) ctl.abort(); reject(new Error('timeout')); }, timeoutMs);
@@ -156,12 +173,17 @@
               signal: ctl ? ctl.signal : undefined
             }),
             timeout
-          ]).then(function (res) { clearTimeout(timer); return classify(res.status); });
+          ]).then(function (res) {
+            clearTimeout(timer);
+            var state = classify(res.status);
+            if (state !== 'saved' || !res.json) return { state: state };
+            return res.json().then(function (d) { return { state: state, data: d }; }, function () { return { state: state }; });
+          });
         })
-        .catch(function () { clearTimeout(timer); return 'retry'; });
+        .catch(function () { clearTimeout(timer); return { state: 'retry' }; });
     }
 
-    /* Resolves { ok:true } | { ok:false, rejected:true } |
+    /* Resolves { ok:true, pdfUrl? } | { ok:false, rejected:true } |
        { ok:false, queued:bool, offerMailto:true } | { ok:false, error } */
     function submit(fields, meta) {
       if (!ready) return Promise.resolve({ ok: false, error: 'not-ready' });
@@ -173,8 +195,11 @@
       var wait = Math.max(0, MIN_ELAPSED_MS - (now() - payload.started_at));
       function attempt() {
         return sleep(i === 0 ? Math.max(wait, TRY_DELAYS[0]) : TRY_DELAYS[i]).then(function () { return send(payload); }).then(function (r) {
-          if (r === 'saved') { unbank(payload.client_id); return { ok: true }; }
-          if (r === 'rejected') { unbank(payload.client_id); return { ok: false, rejected: true }; }
+          if (r.state === 'saved') {
+            unbank(payload.client_id);
+            return r.data && r.data.pdfUrl ? { ok: true, pdfUrl: r.data.pdfUrl } : { ok: true };
+          }
+          if (r.state === 'rejected') { unbank(payload.client_id); return { ok: false, rejected: true }; }
           i++;
           if (i < TRY_DELAYS.length) return attempt();
           if (banked) bump(payload.client_id);
@@ -194,15 +219,15 @@
           var id = it.payload.client_id;
           if ((it.attempts || 0) >= MAX_ATTEMPTS || now() - (it.first_at || 0) > MAX_AGE_MS) { unbank(id); return; }
           return send(it.payload, { background: true }).then(function (r) {
-            if (r === 'retry') { bump(id); return; }
+            if (r.state === 'retry') { bump(id); return; }
             unbank(id);
-            if (r === 'saved') sent++;
+            if (r.state === 'saved') sent++;
           });
         });
       }, Promise.resolve()).then(function () { return sent; });
     }
 
-    return { ready: ready, submit: submit, flush: flush, queued: function () { return read().length; } };
+    return { ready: ready, submit: submit, flush: flush, has: has, queued: function () { return read().length; } };
   }
 
   var api = {
@@ -223,18 +248,22 @@
     if (text) n.textContent = text;
     return n;
   }
+  var blocked = false;   // their browser or network refused Cloudflare's script
   function loadTurnstile() {
     if (root.turnstile || document.querySelector('script[data-gnd-turnstile]')) return;
     var s = el('script', { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', 'data-gnd-turnstile': '' });
     s.async = true; s.defer = true;
+    s.onerror = function () { blocked = true; s.remove(); };
     document.head.appendChild(s);
   }
   function waitForTurnstile(ms) {
     return new Promise(function (resolve, reject) {
       var t0 = Date.now();
+      blocked = false;
+      loadTurnstile();      // tries again if it was refused before
       (function poll() {
         if (root.turnstile && root.turnstile.render) return resolve(root.turnstile);
-        if (Date.now() - t0 > ms) return reject(new Error('turnstile-missing'));
+        if (blocked || Date.now() - t0 > ms) return reject(new Error('turnstile-missing'));
         setTimeout(poll, 200);
       })();
     });
@@ -242,14 +271,14 @@
   /* One widget per page; a fresh token for every send. In background mode the
      widget is stopped the moment Cloudflare wants an interaction, so a reader is
      never shown a challenge they didn't ask for. */
-  function tokenGetter(slot) {
+  function tokenGetter(slot, onAsk) {
     var widgetId = null, pending = null, chain = Promise.resolve();
     function one(opts) {
       var background = !!(opts && opts.background);
       return waitForTurnstile(15000).then(function (ts) {
         return new Promise(function (resolve, reject) {
           var timer = setTimeout(function () { finish(); reject(new Error('turnstile-timeout')); }, 30000);
-          function finish() { clearTimeout(timer); pending = null; }
+          function finish() { clearTimeout(timer); pending = null; onAsk(false); }
           pending = {
             background: background,
             ok: function (t) { finish(); resolve(t); },
@@ -265,7 +294,9 @@
               'expired-callback': function () {},
               'before-interactive-callback': function () {
                 if (pending && pending.background) { ts.reset(widgetId); pending.fail('needs-interaction'); }
-              }
+                else onAsk(true);
+              },
+              'after-interactive-callback': function () { onAsk(false); }
             });
           } else {
             ts.reset(widgetId);
@@ -290,19 +321,38 @@
   }
   /* Honeypot, consent box (unticked), Turnstile slot, status line. */
   function addParts(form) {
-    var hp = el('div', { class: 'signup-hp', 'aria-hidden': 'true' });
-    var hpLabel = el('label', null, 'Leave this field empty ');
-    hpLabel.appendChild(el('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off' }));
-    hp.appendChild(hpLabel);
+    if (!form.querySelector('input[name="website"]')) {
+      var hp = el('div', { class: 'signup-hp', 'aria-hidden': 'true' });
+      var hpLabel = el('label', null, 'Leave this field empty ');
+      hpLabel.appendChild(el('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off' }));
+      hp.appendChild(hpLabel);
+      form.appendChild(hp);
+    }
     var consent = el('label', { class: 'signup-consent' });
     consent.appendChild(el('input', { type: 'checkbox', name: 'consent', value: 'yes' }));
-    var span = el('span', null, ' ' + consentText(CONFIG).replace(/ Privacy policy: \S+$/, ' '));
+    var span = el('span', null, ' ' + consentText(CONFIG, form.getAttribute('data-signup-consent')).replace(/ Privacy policy: \S+$/, ' '));
     span.appendChild(el('a', { href: '/privacy-policy' }, 'Privacy policy'));
     consent.appendChild(span);
     var slot = el('div', { class: 'signup-turnstile' });
     var status = el('p', { class: 'signup-status', role: 'status', 'aria-live': 'polite' });
-    [hp, consent, slot, status].forEach(function (n) { form.appendChild(n); });
+    var before = form.hasAttribute('data-signup-unlock') ? form.querySelector('[type="submit"]') : null;   // null = at the end
+    form.insertBefore(consent, before);
+    form.insertBefore(slot, before);
+    form.appendChild(status);
     return { slot: slot, status: status };
+  }
+
+  /* Our service didn't answer: leave one row where Jerome's alert looks. The id is the sign-up's own,
+     so when the full sign-up lands later he isn't told twice. */
+  function tellJerome(id, form, first, email) {
+    var c = root.GNDCapture;
+    if (!c) return;
+    var guide = form.hasAttribute('data-signup-unlock');
+    c.create(CONFIG.leads).submit(guide ? 'optin' : 'newsletter', {
+      name: first, email: email, referrer: c.sourceOf(root.location.search, document.referrer),
+      message: (guide ? 'Signed up for the free guide' : 'Joined the email list') + ', but our service was slow or blocked, so it may not have gone through. ' +
+        'Check they\'re on the list, and write to them by hand if not.' + (form.getAttribute('data-signup-source') === 'home-lets-build' ? ' They expect a reply.' : '')
+    }, id);
   }
 
   function wire() {
@@ -310,10 +360,17 @@
     if (!forms.length || typeof fetch === 'undefined') return;
     var parts = forms.map(addParts);
     loadTurnstile();
-    var client = create({ endpoint: CONFIG.endpoint, getToken: tokenGetter(parts[0].slot) });
+    var asking = false;   // Cloudflare is showing its "are you a person" box: don't cover it
+    var client = create({ endpoint: CONFIG.endpoint, getToken: tokenGetter(parts[0].slot, function (on) {
+      asking = on;
+      if (on) say(parts[0].status, 'One quick check that you\'re a person, just above.');
+    }) });
     if (!client.ready) return;
 
+    var src = (/[?&]src=([a-z0-9-]{1,40})(?=&|$)/i.exec(root.location.search) || [])[1];
     forms.forEach(function (form, n) {
+      var last = {};
+      var unlock = form.hasAttribute('data-signup-unlock');
       var shownAt = Date.now();
       var statusEl = parts[n].status;
       var btn = form.querySelector('[type="submit"]');
@@ -326,21 +383,35 @@
         var firstEl = form.querySelector('input[name="first_name"]');
         var hpEl = form.querySelector('input[name="website"]');
         var email = emailEl ? emailEl.value.trim() : '';
-        var bad = false;
-        if (!emailOk(email.toLowerCase())) { if (emailEl) emailEl.style.borderColor = '#e5484d'; bad = true; }
-        else if (emailEl) emailEl.style.borderColor = '';
-        if (firstEl && firstEl.required && !firstEl.value.trim()) { firstEl.style.borderColor = '#e5484d'; bad = true; }
-        else if (firstEl) firstEl.style.borderColor = '';
-        if (bad) { say(statusEl, 'Check the highlighted field.'); return; }
+        var fault = !emailOk(email.toLowerCase()) ? emailEl : firstEl && firstEl.required && !firstEl.value.trim() ? firstEl : null;
+        [emailEl, firstEl].forEach(function (f) {
+          if (!f) return;
+          f.style.borderColor = f === fault ? '#e5484d' : '';
+          f.setAttribute('aria-invalid', String(f === fault));
+        });
+        if (fault) { say(statusEl, fault === emailEl ? 'Check your email address.' : 'Add your first name.'); fault.focus(); return; }
         if (!consentEl.checked) { say(statusEl, 'Tick the box to join the list.'); consentEl.focus(); return; }
+
+        var first = firstEl ? firstEl.value.trim() : '';
+        if (last.email !== email) last = { email: email, id: uuid() };   // pressing again is the same sign-up
+        var id = last.id;
+        var open = function (r) {
+          form.dispatchEvent(new CustomEvent('gnd:signup', { bubbles: true, detail: { firstName: first, email: email, saved: r.ok, pdfUrl: r.pdfUrl || null } }));
+        };
+        var told = false;
+        var tell = function () { if (!told) { told = true; tellJerome(id, form, first, email); } };
+        if (unlock) setTimeout(function () {
+          if (client.has(id) && !asking) { tell(); open({ ok: false }); }   // tell him now: they may close the page
+        }, OPEN_ANYWAY_MS);
 
         var label = btn ? btn.textContent : '';
         if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
         say(statusEl, 'Sending…');
         client.submit(
-          { email: email, first_name: firstEl ? firstEl.value : '', consent: true, website: hpEl ? hpEl.value : '' },
+          { email: email, first_name: first, consent: true, website: hpEl ? hpEl.value : '' },
           {
-            site: CONFIG.site, consentVersion: CONFIG.consentVersion,
+            site: CONFIG.site, client_id: id, src: src && src.toLowerCase(),
+            consentVersion: form.getAttribute('data-signup-consent') || CONFIG.consentVersion,
             source: form.getAttribute('data-signup-source'),
             location: form.getAttribute('data-signup-location') || 'inline',
             page: root.location ? root.location.pathname : '/',
@@ -348,6 +419,8 @@
           }
         ).then(function (r) {
           if (btn) { btn.disabled = false; btn.textContent = label; }
+          if (r.offerMailto) tell();
+          if (unlock && (r.ok || r.queued)) { say(statusEl, ''); open(r); return; }
           if (r.ok) {
             form.reset();
             say(statusEl, form.getAttribute('data-signup-success') || ('You\'re signed up with ' + email + '.'));

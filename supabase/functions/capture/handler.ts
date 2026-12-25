@@ -2,10 +2,12 @@
 // Browser (GND js/signup.js, GNA js/list-signup.js) → this function → table. Nothing else writes the table.
 // Checks, in order: CORS origin, method, body size, honeypot + "too fast", field
 // validation, consent version, Turnstile siteverify (server-side), then insert.
-// Email-tool sync is OFF: rows land with sync_status 'held' until MailerLite exists.
+// Source 'free-guide' also emails the guide (../_shared/guide.ts) and returns the PDF link.
+// Other sign-ups land with sync_status 'held': no email tool is connected for them yet.
 // No IP address is stored or sent anywhere.
 
-export interface Env { get(key: string): string | undefined }
+import { database, databaseKey, type Env, pdfLink, sendGuide, tellJerome } from '../_shared/guide.ts';
+
 type Fetch = typeof fetch;
 
 // One entry per site. A request must come from one of its site's origins, carry one of its
@@ -16,7 +18,7 @@ export const SITE_CONFIG: Record<string, SiteCfg> = {
   'gasnoir.digital': {
     origins: ['https://gasnoir.digital', 'https://www.gasnoir.digital'],
     hostnames: ['gasnoir.digital', 'www.gasnoir.digital'],
-    consentVersions: ['gnd-list-2026-12-v1-draft'],
+    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft'],
     secretEnv: 'TURNSTILE_SECRET',
   },
   'gasnoir.ca': {
@@ -39,7 +41,10 @@ const MAX_BODY = 4096;
 export const CONSENT: Record<string, string> = {
   'gnd-list-2026-12-v1-draft':
     'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ' +
-    'Gas Noir Digital, {{GND_MAILING_ADDRESS}}, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
+  'gnd-guide-2026-12-v1-draft':
+    'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ' +
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
   // GNA: word for word the visible consent line in "businesses/gas-noir-apparel/gas-noir-apparel website assets /"
   // index.html + about.html (#signup-consent-text). Fill {{GNA_MAILING_ADDRESS}} in both places together.
   'gna-list-2026-12-v1-draft':
@@ -70,7 +75,8 @@ export async function verifyTurnstile(token: string, secret: string, doFetch: Fe
   return { ok: true };
 }
 
-export async function handle(req: Request, env: Env, doFetch: Fetch = fetch): Promise<Response> {
+/* `later` keeps the function alive for work the visitor shouldn't wait for (EdgeRuntime.waitUntil). */
+export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, later: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
   const origin = req.headers.get('Origin');
   const originOk = !!origin && ALLOWED_ORIGINS.includes(origin);
 
@@ -119,13 +125,14 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch): Pr
   const page = clean(str(b.page, 300));
   if (!page.startsWith('/')) return json(400, { error: 'page' }, origin);
   const firstName = clean(str(b.first_name, 80)) || null;
+  const src = /^[a-z0-9-]{1,40}$/.test(str(b.src, 41)) ? str(b.src, 41) : null;
   const token = str(b.turnstile_token, 2048);
   if (!token) return json(403, { error: 'turnstile' }, origin);
 
   // Config gates: refuse (503 → the browser keeps the signup queued) rather than store a bad record.
   const tsSecret = env.get(siteCfg.secretEnv) || env.get('TURNSTILE_SECRET');
   const dbUrl = env.get('SUPABASE_URL');
-  const dbKey = env.get('CAPTURE_DB_KEY') || env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const dbKey = databaseKey(env);
   if (!tsSecret || !dbUrl || !dbKey) return json(503, { error: 'not-configured' }, origin);
   if (consentText.includes('{{')) return json(503, { error: 'consent-text-placeholder' }, origin);
 
@@ -133,6 +140,8 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch): Pr
   try { ts = await verifyTurnstile(token, tsSecret, doFetch, siteCfg.hostnames); } catch { return json(502, { error: 'siteverify-unreachable' }, origin); }
   if (!ts.ok) return json(403, { error: 'turnstile' }, origin);
 
+  const gnd = site === 'gasnoir.digital';
+  const guide = gnd && source === 'free-guide';
   const row = {
     client_id: clientId,
     site,
@@ -144,13 +153,15 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch): Pr
     source,
     location,
     page,
+    src,
     sync_status: env.get('ESP_SYNC') === 'on' ? 'pending' : 'held',
+    ...(guide ? { guide_status: 'pending', guide_token: crypto.randomUUID() } : {}),
   };
   // sb_secret_ keys go in `apikey` only; a legacy JWT key also goes in Authorization.
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     apikey: dbKey,
-    Prefer: 'resolution=ignore-duplicates,return=minimal',
+    Prefer: 'resolution=ignore-duplicates,return=' + (guide ? 'representation' : 'minimal'),
   };
   if (dbKey.split('.').length === 3) headers.Authorization = 'Bearer ' + dbKey;
 
@@ -166,5 +177,18 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch): Pr
     console.error('cap_signups insert failed', ins.status); // status only: no PII in logs
     return json(500, { error: 'db' }, origin);
   }
-  return json(200, { ok: true }, origin);
+  if (!gnd) return json(200, { ok: true }, origin);
+
+  // A repeat of the same sign-up returns no row, so it never sends a second email.
+  const [created] = guide ? await ins.json().catch(() => []) : [];
+  const db = database(env, doFetch);
+  later(Promise.allSettled([
+    tellJerome(db, {
+      id: clientId, kind: guide ? 'optin' : 'newsletter', email, name: firstName, page,
+      referrer: src && 'src=' + src, message: guide ? 'Signed up for the free guide.'
+        : source === 'home-lets-build' ? 'From the home page, which says "Drop your email and we\'ll reach out." They expect a reply.' : 'Joined the email list.',
+    }),
+    created && sendGuide(db, env, doFetch, created.id),
+  ]));
+  return json(200, guide ? { ok: true, pdfUrl: await pdfLink(db, env) } : { ok: true }, origin);
 }

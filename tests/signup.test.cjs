@@ -2,6 +2,7 @@
 // Run: node --test tests/
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const S = require(path.join(__dirname, '..', 'js', 'signup.js'));
 
@@ -228,17 +229,71 @@ test('isConfigured needs endpoint, Turnstile site key AND mailing address', () =
   assert.equal(S.isConfigured(Object.assign({}, ok, { mailingAddress: '{{GND_MAILING_ADDRESS}}' })), false);
 });
 
-test('browser consent wording equals the server copy for the same version', () => {
-  const fs = require('node:fs');
+test('browser consent wording equals the server copy, for the list and for the guide', () => {
+
   const ts = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'capture', 'handler.ts'), 'utf8');
-  const block = ts.slice(ts.indexOf("'" + S.CONFIG.consentVersion + "':"));
-  const parts = block.slice(0, block.indexOf("',\n") + 1).match(/'((?:[^'\\]|\\.)*)'/g).slice(1).map(q => q.slice(1, -1));
-  assert.equal(parts.join(''), S.consentText(S.CONFIG));
-  assert.match(S.consentText(S.CONFIG), /jerome\.gasnoirdigital@gmail\.com/);
+  const copy = version => {
+    const block = ts.slice(ts.indexOf("  '" + version + "':\n"));
+    return block.slice(0, block.indexOf("',\n") + 1).match(/'((?:[^'\\]|\\.)*)'/g).slice(1).map(q => q.slice(1, -1)).join('');
+  };
+  for (const version of [S.CONFIG.consentVersion, 'gnd-guide-2026-12-v1-draft']) {
+    assert.equal(copy(version), S.consentText(S.CONFIG, version));
+    assert.match(copy(version), /jerome\.gasnoirdigital@gmail\.com/);
+  }
+  assert.match(copy('gnd-guide-2026-12-v1-draft'), /the guide, two follow-ups and news/);
+  assert.equal(S.consentText(S.CONFIG), copy(S.CONFIG.consentVersion));
+  const free = fs.readFileSync(path.join(__dirname, '..', 'free', 'index.html'), 'utf8');
+  assert.match(free, /data-signup-consent="gnd-guide-2026-12-v1-draft"/);
+});
+
+test('passes on where they came from, and hands back the PDF link', async () => {
+  const f = async (url, opts) => { f.body = JSON.parse(opts.body); return { status: 200, json: async () => ({ ok: true, pdfUrl: 'https://x/pdf' }) }; };
+  const r = await client(f).submit(fields, Object.assign({}, meta, { src: 'ig-bio' }));
+  assert.deepEqual(r, { ok: true, pdfUrl: 'https://x/pdf' });
+  assert.equal(f.body.src, 'ig-bio');
+  const g = fakeFetch(200);
+  await client(g).submit(fields, Object.assign({}, meta, { src: 'NOT ok!' }));
+  assert.equal('src' in g.calls[0].body, false);
+});
+
+test('has() is true only while a sign-up is waiting on the device', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const m = Object.assign({}, meta, { client_id: id });
+  const store = memStore();
+  const down = client(fakeFetch('network'), store);
+  await down.submit(fields, m);
+  assert.equal(down.has(id), true);
+  const up = client(fakeFetch(200), store);
+  await up.flush();
+  assert.equal(up.has(id), false);
+  const blocked = client(fakeFetch('network'), blockedStore());
+  await blocked.submit(fields, m);
+  assert.equal(blocked.has(id), false);
+});
+
+test('the fallback alert uses the same project and public key as the other forms', () => {
+  const pages = fs.readFileSync(path.join(__dirname, '..', 'js', 'pages.js'), 'utf8');
+  assert.ok(pages.includes(S.CONFIG.leads.url) && pages.includes(S.CONFIG.leads.key));
+});
+
+test('no secret key in any file the public can open', () => {
+
+  const rootDir = path.join(__dirname, '..');
+  const bad = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.(html|js|cjs|ts|css|json|sql|sh|xml|txt|yml|md)$/.test(e.name)) continue;
+      if (/sb_secret_[A-Za-z0-9]{8}|xkeysib-[a-f0-9]{8}|sk_live_[A-Za-z0-9]{8}|eyJ[\w-]{10,}\.[\w-]{20,}\./.test(fs.readFileSync(p, 'utf8'))) bad.push(path.relative(rootDir, p));
+    }
+  })(rootDir);
+  assert.deepEqual(bad, []);
 });
 
 test('no page shows a {{placeholder}} to visitors (comments, scripts and styles excluded)', () => {
-  const fs = require('node:fs');
+
   const rootDir = path.join(__dirname, '..');
   const bad = [];
   (function walk(dir) {

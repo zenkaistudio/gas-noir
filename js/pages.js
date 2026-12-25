@@ -311,8 +311,10 @@
   };
   document.querySelectorAll('.js-optin-form').forEach(form => wire(form, {
     kind: 'optin',
-    success: "You're on the list. We'll email you the day it's out.",
-    mailSubject: 'Free guide list, gasnoir.digital'
+    /* Only when js/signup.js didn't load: they asked for the guide, so Jerome sends it by hand. */
+    success: "Got it. We'll email you the guide.",
+    note: 'Wants the free guide. The sign-up script did not load, so send it by hand. No list consent was recorded.',
+    mailSubject: 'Free guide, gasnoir.digital'
   }));
   document.querySelectorAll('.newsletter-form').forEach(form => wire(form, {
     kind: 'newsletter',
