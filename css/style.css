@@ -1614,6 +1614,8 @@ section {
   line-height: 1;
 }
 
+@media (max-width: 600px) { .ig-title { font-size: 7.2vw; } }   /* the whole handle fits on one line */
+
 .ig-title a {
   color: inherit;
   text-decoration: none;
