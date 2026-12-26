@@ -1024,7 +1024,7 @@
         if (form.hasAttribute('data-signup-active')) return;
         e.preventDefault();
         form.querySelector('[type="submit"]').textContent = 'Opening your email…';
-        window.location.href = 'mailto:jerome.gasnoirdigital@gmail.com?subject=' +
+        window.location.href = 'mailto:hello@gasnoir.digital?subject=' +
           encodeURIComponent('Newsletter signup, gasnoir.digital') +
           '&body=' + encodeURIComponent('Email: ' + form.querySelector('[name="email"]').value);
       }));
@@ -1040,7 +1040,7 @@
       kind: 'newsletter',
       success: "Got it. We'll reach out.",
       note: 'From the home page, which says "Drop your email and we\'ll reach out." They expect a reply.',
-      mailTo: 'jerome.gasnoirdigital@gmail.com',
+      mailTo: 'hello@gasnoir.digital',
       mailSubject: 'Newsletter signup, gasnoir.digital'
     }));
   }

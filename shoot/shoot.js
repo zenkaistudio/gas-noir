@@ -80,7 +80,7 @@
     phone: 'Enter a phone number with the area code.', code: 'Enter the code from your invite.',
     who: 'Pick one so we know who we’re booking.'
   };
-  var MAIL = 'jerome.gasnoirdigital@gmail.com';
+  var MAIL = 'hello@gasnoir.digital';
   var doc = root.document, form = doc.getElementById('book');
   var $ = function (id) { return doc.getElementById(id); };
   var client = root.GNDCapture ? root.GNDCapture.create({ url: 'https://zvwriojpfjbcyszovggk.supabase.co', key: 'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC' }) : null;

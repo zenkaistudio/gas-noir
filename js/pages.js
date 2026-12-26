@@ -20,7 +20,7 @@
      real email hand-off — never a fake "sent" confirmation.
   ──────────────────────────────────────────────────────────────── */
   const GND = {
-    email:        'jerome.gasnoirdigital@gmail.com',
+    email:        'hello@gasnoir.digital',
     supabaseUrl:  'https://zvwriojpfjbcyszovggk.supabase.co',
     supabaseKey:  'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC',
     captureTable: 'gnd_site_requests'

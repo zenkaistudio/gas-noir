@@ -234,12 +234,17 @@ test('pages with an email form load capture.js before the script that uses it', 
   }
 });
 
-test('no page promises the old playbook, and no form writes to the unread inbox', () => {
+test('no page promises the old playbook, and every email fallback goes to hello@', () => {
   for (const p of ['free/index.html', 'free/thank-you.html', 'resources/index.html', 'link-in-bio.html']) {
     assert.doesNotMatch(site(p), /Brand\s*(<br>)?\s*Content Playbook|32[- ]page/i, p);
   }
-  for (const p of ['js/pages.js', 'js/main.js', 'book.html', 'contact.html', 'free/index.html']) {
-    assert.doesNotMatch(site(p), /hello@gasnoir\.digital/, p);
+  // 2026-12-26: hello@ is a Zoho alias that forwards to Jerome's Gmail (tested with a real reply),
+  // so the public pages show it and never the raw Gmail address. The guide consent wording
+  // (js/signup.js + the capture function) keeps its own versioned copy and is not checked here.
+  for (const p of ['js/pages.js', 'js/main.js', 'book.html', 'contact.html', 'free/index.html', 'index.html',
+                   'shoot/index.html', 'shoot/shoot.js', 'creators/form-config.js', 'creators/privacy.html']) {
+    assert.match(site(p), /hello@gasnoir\.digital/, p);
+    assert.doesNotMatch(site(p), /gasnoirdigital@gmail\.com/, p);
   }
 });
 

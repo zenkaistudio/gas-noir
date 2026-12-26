@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  var CONTACT_EMAIL = 'jerome.gasnoirdigital@gmail.com';
+  var CONTACT_EMAIL = 'hello@gasnoir.digital';
   var MODES = ['apply', 'met', 'refer'];
 
   var TYPES = [
