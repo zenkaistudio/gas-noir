@@ -23,4 +23,6 @@
   <url><loc>https://gasnoir.digital/link-in-bio</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>
   <url><loc>https://gasnoir.digital/privacy-policy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
   <url><loc>https://gasnoir.digital/terms-of-service</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://gasnoir.digital/list/</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://gasnoir.digital/rsvp/</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>
 </urlset>

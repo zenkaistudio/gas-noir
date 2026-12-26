@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Gas Noir</title>
+  <meta name="robots" content="noindex,nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Bebas+Neue&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/list.css" />
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="logo"><img src="/creators/assets/logo-mark.png" alt="Gas Noir" width="84" height="45" /></a>
+  </header>
+
+  <main class="wrap">
+    <section id="go-wait"><p class="lede">Opening…</p></section>
+
+    <section id="go-bad" hidden>
+      <h1>Link expired</h1>
+      <p class="lede">This link doesn't work any more. <a href="/">Go to gasnoir.digital</a> or <a href="/rsvp/">see open RSVPs</a>.</p>
+    </section>
+
+    <section id="go-retry" hidden>
+      <h1>Couldn't connect</h1>
+      <p class="lede">Your connection dropped before the link opened.</p>
+      <button type="button" class="btn" id="go-retry-btn">Try again</button>
+    </section>
+
+    <section id="go-unsub" hidden>
+      <h1>Unsubscribe</h1>
+      <p class="lede">Stop getting Gas Noir emails? If you signed up for texts, you'll still get those once they start (reply STOP to any text to stop them).</p>
+      <button type="button" class="btn" id="go-unsub-btn">Unsubscribe me from emails</button>
+      <p class="status" id="go-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="done" id="go-unsub-done" tabindex="-1" hidden>
+      <h2>You're unsubscribed</h2>
+      <p>You won't get Gas Noir emails any more. Changed your mind? Email <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> and we'll add you back.</p>
+    </section>
+  </main>
+
+  <script src="/go/go.js"></script>
+  <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
+</body>
+</html>

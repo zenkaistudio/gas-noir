@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>RSVP | Gas Noir</title>
+  <meta name="description" content="RSVP to Gas Noir events in Toronto. We'll send you the details." />
+  <meta name="robots" content="index,follow" />
+  <meta property="og:title" content="RSVP · Gas Noir" />
+  <meta property="og:description" content="RSVP to Gas Noir events in Toronto. We'll send you the details." />
+  <meta property="og:type" content="website" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Bebas+Neue&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/list.css" />
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="logo"><img src="/creators/assets/logo-mark.png" alt="Gas Noir" width="84" height="45" /></a>
+    <span class="tag">RSVP</span>
+  </header>
+
+  <main class="wrap">
+    <noscript><p class="lede">RSVPs need JavaScript. Turn it on, or email <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> to RSVP.</p></noscript>
+    <!-- no event in the link: list the open ones -->
+    <section id="gn-pick" hidden>
+      <p class="eyebrow">Toronto · Gas Noir</p>
+      <h1>RSVP</h1>
+      <p class="lede">Pick an event. We'll send you the details.</p>
+      <ul class="events" id="gn-event-list"></ul>
+      <p id="gn-none" class="lede" hidden>No open RSVPs right now. <a href="/list/">Join the list</a> and we'll tell you about the next one.</p>
+    </section>
+
+    <!-- unknown or finished event -->
+    <section id="gn-closed" hidden>
+      <p class="eyebrow">Toronto · Gas Noir</p>
+      <h1>This RSVP is closed</h1>
+      <p class="lede">That event has passed or the link isn't right. <a href="/list/">Join the list</a> to hear about the next one, or <a href="/rsvp/">see open RSVPs</a>.</p>
+    </section>
+
+    <!-- one event -->
+    <section id="gn-event" hidden>
+      <p class="eyebrow">You're invited</p>
+      <h1 id="gn-ev-name"></h1>
+      <div class="event">
+        <p class="when" id="gn-ev-when"></p>
+        <p id="gn-ev-where"></p>
+        <p id="gn-ev-blurb"></p>
+      </div>
+    </section>
+
+    <form id="gn-list" data-kind="rsvp" method="post" action="/rsvp/" novalidate hidden>
+      <div class="hp" aria-hidden="true"><label for="gn-website">Website</label><input id="gn-website" name="website" tabindex="-1" autocomplete="off" /></div>
+
+      <fieldset id="gn-days-box" hidden>
+        <legend>Which days?</legend>
+        <div class="chips" id="gn-days"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>You</legend>
+        <div class="field">
+          <label for="gn-full_name">Name</label>
+          <input type="text" id="gn-full_name" aria-describedby="err-full_name" name="full_name" autocomplete="name" maxlength="120" required />
+          <p class="field-err" id="err-full_name" hidden></p>
+        </div>
+        <div class="field">
+          <label for="gn-phone">Mobile</label>
+          <input type="tel" id="gn-phone" aria-describedby="err-phone" name="phone" autocomplete="tel" inputmode="tel" maxlength="40" placeholder="416 555 0123" />
+          <p class="field-err" id="err-phone" hidden></p>
+        </div>
+        <div class="field">
+          <label for="gn-email">Email</label>
+          <input type="email" id="gn-email" aria-describedby="err-email" name="email" autocomplete="email" maxlength="254" placeholder="you@email.com" />
+          <p class="field-err" id="err-email" hidden></p>
+        </div>
+      </fieldset>
+
+      <fieldset id="gn-consent" tabindex="-1" aria-describedby="err-consent">
+        <legend>How should we send you the details?</legend>
+        <label class="check"><input type="checkbox" id="gn-consent_email" name="consent_email" /><span>Email me about this event<small>Every email has an unsubscribe link.</small></span></label>
+        <label class="check"><input type="checkbox" id="gn-consent_sms" name="consent_sms" /><span>Text me about this event<small>Our texts start soon. By ticking this box you agree to get texts from Gas Noir Digital about this event at the mobile number you gave. Message frequency varies by event. Message and data rates may apply. Reply HELP for help or STOP to opt out.</small></span></label>
+        <p class="help">Texting is optional. Read our <a href="/terms-of-service.html#texts">Terms of Service</a> and <a href="/privacy-policy.html#the-list">Privacy Policy</a>.</p>
+        <p class="field-err" id="err-consent" hidden></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Future events</legend>
+        <p class="help">Optional. Tick either one to hear about more than this event.</p>
+        <label class="check"><input type="checkbox" id="gn-join_email" name="join_email" /><span>Email me about future Gas Noir events and news<small>Every email has an unsubscribe link.</small></span></label>
+        <label class="check"><input type="checkbox" id="gn-join_sms" name="join_sms" /><span>Text me about future Gas Noir events and news<small>Our texts start soon. By ticking this box you agree to get recurring texts from Gas Noir Digital about events, drops and news at the mobile number you gave. Message frequency varies, usually a few a month. Message and data rates may apply. Reply HELP for help or STOP to opt out.</small></span></label>
+      </fieldset>
+
+      <noscript><p class="status err">This form needs JavaScript. Turn it on, or email <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> to join.</p></noscript>
+      <button type="submit" class="btn" data-label="I'm coming" disabled>I'm coming</button>
+      <p class="status" id="gn-status" role="status" aria-live="polite"></p>
+      <p class="fine">Sent by Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4 · <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> · <a href="/">gasnoir.digital</a>. You can withdraw consent any time: reply STOP to a text, or use the unsubscribe link in an email. We never sell your details. <a href="/privacy-policy.html#the-list">How we use them</a>.</p>
+    </form>
+
+    <section class="done" id="gn-done" tabindex="-1" hidden>
+      <h2>You're in</h2>
+      <p id="gn-done-text">We'll send you the details.</p>
+      <p><a href="/rsvp/">See other events</a></p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>© Gas Noir · Toronto</span>
+    <a href="/privacy-policy.html#the-list">Privacy</a>
+    <a href="/list/">Join the list</a>
+  </footer>
+
+  <script src="/rsvp/events.js"></script>
+  <script src="/rsvp/rsvp.js"></script>
+  <script src="/js/list-capture.js"></script>
+  <script src="/js/list-page.js"></script>
+  <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
+</body>
+</html>

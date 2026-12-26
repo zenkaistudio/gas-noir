@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Stay in the Loop | Gas Noir</title>
+  <meta name="description" content="Join the Gas Noir list: events, dinners, shows and drops in Toronto. One email when something's on, with texts coming soon." />
+  <meta name="robots" content="index,follow" />
+  <meta property="og:title" content="Stay in the loop with Gas Noir" />
+  <meta property="og:description" content="Events, dinners, shows and drops in Toronto. One email when something's on, with texts coming soon." />
+  <meta property="og:url" content="https://gasnoir.digital/list/" />
+  <meta property="og:type" content="website" />
+  <link rel="canonical" href="https://gasnoir.digital/list/" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Bebas+Neue&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/list.css" />
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="logo"><img src="/creators/assets/logo-mark.png" alt="Gas Noir" width="84" height="45" /></a>
+    <span class="tag">The List</span>
+  </header>
+
+  <main class="wrap">
+    <section>
+      <p class="eyebrow">Toronto · Gas Noir</p>
+      <h1>Stay in the loop</h1>
+      <p class="lede">Events, dinners, shows and drops from the Gas Noir family. Join once and you'll get one email when something's on. Texts are coming soon. No spam, and you can leave any time.</p>
+    </section>
+
+    <form id="gn-list" data-kind="list" method="post" action="/list/" novalidate>
+      <div class="hp" aria-hidden="true"><label for="gn-website">Website</label><input id="gn-website" name="website" tabindex="-1" autocomplete="off" /></div>
+
+      <fieldset>
+        <legend>You</legend>
+        <div class="field">
+          <label for="gn-full_name">Name</label>
+          <input type="text" id="gn-full_name" aria-describedby="err-full_name" name="full_name" autocomplete="name" maxlength="120" required />
+          <p class="field-err" id="err-full_name" hidden></p>
+        </div>
+        <div class="field">
+          <label for="gn-phone">Mobile</label>
+          <input type="tel" id="gn-phone" aria-describedby="err-phone" name="phone" autocomplete="tel" inputmode="tel" maxlength="40" placeholder="416 555 0123" />
+          <p class="field-err" id="err-phone" hidden></p>
+        </div>
+        <div class="field">
+          <label for="gn-email">Email</label>
+          <input type="email" id="gn-email" aria-describedby="err-email" name="email" autocomplete="email" maxlength="254" placeholder="you@email.com" />
+          <p class="field-err" id="err-email" hidden></p>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>What you're into</legend>
+        <p class="help">Pick any. It helps us only send what you care about.</p>
+        <div class="chips">
+          <label class="chip"><input type="checkbox" name="groups" value="food" /><span>Food &amp; dinners</span></label>
+          <label class="chip"><input type="checkbox" name="groups" value="music" /><span>Music &amp; shows</span></label>
+          <label class="chip"><input type="checkbox" name="groups" value="apparel" /><span>Apparel drops</span></label>
+          <label class="chip"><input type="checkbox" name="groups" value="network" /><span>Business &amp; networking</span></label>
+          <label class="chip"><input type="checkbox" name="groups" value="creatives" /><span>Film &amp; creative work</span></label>
+        </div>
+        <fieldset class="sub">
+          <legend class="lbl">How do you know us?</legend>
+          <div class="chips">
+            <label class="chip"><input type="checkbox" name="groups" value="family" /><span>Family</span></label>
+            <label class="chip"><input type="checkbox" name="groups" value="friends" /><span>Friend</span></label>
+            <label class="chip"><input type="checkbox" name="groups" value="clients" /><span>Client</span></label>
+          </div>
+        </fieldset>
+      </fieldset>
+
+      <fieldset id="gn-consent" tabindex="-1" aria-describedby="err-consent">
+        <legend>How should we reach you?</legend>
+        <label class="check"><input type="checkbox" id="gn-consent_email" name="consent_email" /><span>Email me about Gas Noir events and news<small>Every email has an unsubscribe link.</small></span></label>
+        <label class="check"><input type="checkbox" id="gn-consent_sms" name="consent_sms" /><span>Text me about Gas Noir events and news<small>Our texts start soon. By ticking this box you agree to get recurring texts from Gas Noir Digital about events, drops and news at the mobile number you gave. Message frequency varies, usually a few a month. Message and data rates may apply. Reply HELP for help or STOP to opt out.</small></span></label>
+        <p class="help">Texting is optional. Read our <a href="/terms-of-service.html#texts">Terms of Service</a> and <a href="/privacy-policy.html#the-list">Privacy Policy</a>.</p>
+        <p class="field-err" id="err-consent" hidden></p>
+      </fieldset>
+
+      <noscript><p class="status err">This form needs JavaScript. Turn it on, or email <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> to join.</p></noscript>
+      <button type="submit" class="btn" data-label="Join the list" disabled>Join the list</button>
+      <p class="status" id="gn-status" role="status" aria-live="polite"></p>
+      <p class="fine">Sent by Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4 · <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> · <a href="/">gasnoir.digital</a>. You can withdraw consent any time: reply STOP to a text, or use the unsubscribe link in an email. We never sell your details. <a href="/privacy-policy.html#the-list">How we use them</a>.</p>
+    </form>
+
+    <section class="done" id="gn-done" tabindex="-1" hidden>
+      <h2>You're on the list</h2>
+      <p id="gn-done-text">We'll email you when something's on. To leave, tap unsubscribe in any email.</p>
+      <p><a href="/">Visit gasnoir.digital</a></p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>© Gas Noir · Toronto</span>
+    <a href="/privacy-policy.html#the-list">Privacy</a>
+    <a href="/rsvp/">Event RSVPs</a>
+  </footer>
+
+  <script src="/js/list-capture.js"></script>
+  <script src="/js/list-page.js"></script>
+  <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
+</body>
+</html>
