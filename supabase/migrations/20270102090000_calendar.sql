@@ -792,3 +792,47 @@ revoke all on function public.cal_tick_begin(timestamptz), public.cal_expire(tim
   public.cal_cleanup_due(timestamptz), public.cal_cleanup(uuid[], timestamptz) from public, anon, authenticated;
 grant execute on function public.cal_tick_begin(timestamptz), public.cal_expire(timestamptz), public.cal_flyers_due(int), public.cal_flyer_done(uuid, text, text[]),
   public.cal_cleanup_due(timestamptz), public.cal_cleanup(uuid[], timestamptz) to service_role;
+
+-- ---------- what the page reads ----------
+-- The one way the page reads events: approved and cancelled ones that aren't over, public details only. Days are Toronto days,
+-- p_to not included, 100 at most. While the calendar is closed it gives only the event asked for by its share link.
+create or replace function public.cal_list(p_from date, p_to date, p_slug text default null, p_now timestamptz default now()) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('open', s.is_open, 'events', coalesce((
+    select jsonb_agg(public.cal_public(e) order by e.is_ours desc, e.starts_at, e.title) from public.cal_events e
+    where e.status in ('approved','cancelled') and public.cal_over_at(e) > p_now
+      and (e.slug = p_slug or (s.is_open and public.cal_day(e.starts_at) >= p_from and public.cal_day(e.starts_at) < least(p_to, p_from + 100)))
+  ), '[]')) from public.cal_state s $$;
+
+-- Adds one to today's total. Anyone can call this, so it only takes known kinds and events that are really on the page,
+-- and it has no p_now: nobody can write to another day.
+create or replace function public.cal_count(p_kind text, p_event uuid default null) returns void
+language sql security definer set search_path = '' as $$
+  insert into public.cal_counts as c (day, kind, event_id, n)
+  select public.cal_day(now()), p_kind, case when p_kind like 'view%' then '00000000-0000-0000-0000-000000000000' else p_event end, 1
+  where p_kind in ('view_creative','view_culture')
+     or (p_kind in ('ticket','share','calendar','ours') and exists (select 1 from public.cal_events e
+         where e.id = p_event and e.status in ('approved','cancelled') and public.cal_over_at(e) > now()))
+  on conflict (day, kind, event_id) do update set n = c.n + 1 $$;
+
+-- The last 30 days in numbers, for Jerome's Tuesday preview. People are different addresses, not rows.
+create or replace function public.cal_numbers(p_now timestamptz default now()) returns jsonb language sql stable set search_path = '' as $$
+  with people as (select min(doi_confirmed_at) as since from public.cap_signups
+                  where site = 'gasnoir.digital' and doi_confirmed_at is not null and unsubscribed_at is null
+                    and lower(email) not in (select addr from public.net_suppressions where channel = 'email')   -- bounced or spam: Brevo leaves them out too
+                  group by lower(email)),
+       d as (select p_now - interval '30 days' as since)
+  select jsonb_build_object(
+    'people',     (select count(*) from people),
+    'new_people', (select count(*) from people, d where people.since > d.since),
+    'submitted',  (select count(*) from public.cal_events e, d where e.created_at > d.since),
+    'approved',   (select count(*) from public.cal_events e, d where e.status = 'approved' and e.decided_at > d.since),
+    'waiting',    (select count(*) from public.cal_events where status = 'pending'),
+    'help',       (select count(*) from public.cal_events e, d where e.help_wanted <> '{}' and e.created_at > d.since),
+    'counts',     (select coalesce(jsonb_object_agg(kind, n), '{}') from (select c.kind, sum(c.n) as n from public.cal_counts c
+                   where c.day > public.cal_day(p_now) - 30 group by c.kind) k),
+    'state',      (select jsonb_build_object('confirm_on', confirm_on, 'submit_on', submit_on, 'is_open', is_open, 'email_on', email_on) from public.cal_state)) $$;
+
+revoke all on function public.cal_list(date, date, text, timestamptz), public.cal_count(text, uuid), public.cal_numbers(timestamptz) from public, anon, authenticated;
+grant execute on function public.cal_list(date, date, text, timestamptz), public.cal_count(text, uuid) to anon, authenticated, service_role;
+grant execute on function public.cal_numbers(timestamptz) to service_role;

@@ -835,3 +835,82 @@ begin
   assert exists (select 1 from net_contacts where email = 'kept@example.test'), 'the contact list keeps them until they ask';
 end $$;
 rollback;
+
+-- ---------- what the page reads ----------
+begin;
+do $$
+declare
+  t0 timestamptz := '2027-01-13 15:00+00'; v uuid; ours uuid; r jsonb; e jsonb; st text; titles text[];
+begin
+  update cal_state set submit_on = true;
+  v := pg_temp.submit('{"title":"Asked for","handle":"makers.brunch"}'); perform pg_temp.act(v, 'approve');
+  ours := pg_temp.submit('{"title":"Ours, later","date":"2027-02-28","start":"23:30"}'); perform pg_temp.act(ours, 'approve', '{"fields":{"ours":true}}');
+  perform pg_temp.submit('{"title":"Still waiting"}');
+
+  -- D2: closed, only the event asked for. Open, the days asked for
+  assert cal_list('2027-02-01', '2027-03-01', null, t0) = '{"open":false,"events":[]}', 'closed';
+  r := cal_list('2027-02-01', '2027-03-01', (select slug from cal_events where id = v), t0);
+  assert r->>'open' = 'false' and jsonb_array_length(r->'events') = 1 and r->'events'->0->>'title' = 'Asked for', 'a share link works before opening';
+  update cal_state set is_open = true;
+  select array_agg(x->>'title') into titles from jsonb_array_elements(cal_list('2027-02-01', '2027-03-01', null, t0)->'events') x;
+  assert titles = array['Ours, later','Asked for'], 'ours first, waiting ones never, 11:30 PM on the 28th is still February';
+  assert jsonb_array_length(cal_list('2027-02-01', '2027-02-28', null, t0)->'events') = 1, 'the last day is not included';
+  assert jsonb_array_length(cal_list('2027-03-01', '2027-04-01', (select slug from cal_events where id = v), t0)->'events') = 1, 'asked for outside the days';
+  assert jsonb_array_length(cal_list('2026-10-01', '2028-01-01', null, t0)->'events') = 0, 'a hundred days at most';
+
+  -- public details only: exactly these, so a new column can't slip in
+  e := r->'events'->0;
+  assert (select array_agg(k order by k) from jsonb_object_keys(e) k) = array['age','area','blurb','cancelled','creative','culture','ends_at','flyer','free','handle','id',
+    'ours','price','price_exact','slug','starts_at','ticket_url','title','venue'], 'nothing about the organizer';
+  assert e @> '{"creative":true,"culture":false,"free":false,"price":15,"price_exact":true,"age":"all","handle":"makers.brunch","ours":false,"cancelled":false,"flyer":null}', 'values';
+  assert (e->>'starts_at')::timestamptz = '2027-02-07 16:00+00', 'start';
+
+  -- only approved and cancelled show, each until it's over
+  foreach st in array array['pending','approved','declined','cancelled','removed','expired'] loop
+    update cal_events set status = st where id = v;
+    r := cal_list('2027-02-01', '2027-02-20', (select slug from cal_events where id = v), t0);
+    assert jsonb_array_length(r->'events') = (st in ('approved','cancelled'))::int, st;
+    assert st <> 'cancelled' or r->'events'->0->>'cancelled' = 'true', 'marked';
+  end loop;
+  update cal_events set status = 'approved' where id = v;
+  assert jsonb_array_length(cal_list('2027-02-01', '2027-02-20', null, '2027-02-07 19:59+00')->'events') = 1, 'on until four hours after it starts';
+  assert jsonb_array_length(cal_list('2027-02-01', '2027-02-20', (select slug from cal_events where id = v), '2027-02-07 20:00+00')->'events') = 0, 'then gone, link or not';
+end $$;
+rollback;
+
+begin;
+do $$
+declare v uuid; w uuid; k text; today date := cal_day(now());
+begin
+  update cal_state set submit_on = true;
+  v := pg_temp.submit(jsonb_build_object('date', today + 3), now()); perform pg_temp.act(v, 'approve', at => now());
+  w := pg_temp.submit(jsonb_build_object('date', today + 3, 'help', array['promo']), now());
+
+  -- counts, the way the page calls them
+  set local role anon;
+  foreach k in array array['view_creative','view_creative','view_culture','ticket','share','calendar','ours','clicks'] loop perform cal_count(k, v); end loop;
+  perform cal_count('view_creative'); perform cal_count('ticket'); perform cal_count('ticket', w); perform cal_count('ticket', gen_random_uuid()); perform cal_count(null, v);
+  set local role service_role;
+  assert (select jsonb_object_agg(kind, n) from cal_counts) = '{"view_creative":3,"view_culture":1,"ticket":1,"share":1,"calendar":1,"ours":1}', 'known kinds, public events';
+  assert (select bool_and(day = today) from cal_counts), 'today only';
+
+  -- the numbers in the Tuesday preview
+  perform pg_temp.press(pg_temp.signup('one@example.test', now() - interval '40 days'), now() - interval '40 days');
+  perform pg_temp.press(pg_temp.signup('one@example.test', now()), now());
+  perform pg_temp.press(pg_temp.signup('two@example.test', now()), now());
+  perform pg_temp.signup('three@example.test', now());
+  insert into cal_counts (day, kind, event_id, n) values (today - 31, 'ticket', v, 5);          -- too old to count
+  assert cal_numbers() - 'state' = '{"people":2,"new_people":1,"submitted":2,"approved":1,"waiting":1,"help":1,
+    "counts":{"view_creative":3,"view_culture":1,"ticket":1,"share":1,"calendar":1,"ours":1}}', 'numbers ' || cal_numbers()::text;
+  assert cal_numbers()->'state' = '{"confirm_on":false,"submit_on":true,"is_open":false,"email_on":false}', 'switches';
+  assert cal_numbers(now() + interval '31 days') @> '{"people":2,"new_people":0,"submitted":0,"approved":0,"waiting":1,"help":0,"counts":{}}', 'a month later';
+
+  -- Brevo leaves out whoever bounced or marked us as spam, so we do too. Somebody who left and came back is in
+  perform net_suppress('email', 'Two@example.test', 'bounced', 'test', now());
+  assert cal_numbers() @> '{"people":1,"new_people":0}', 'one of two bounced';
+  perform guide_unsubscribe('one@example.test', now() + interval '1 hour', now() + interval '1 hour');
+  assert cal_numbers(now() + interval '1 hour')->>'people' = '0', 'the other one left';
+  perform pg_temp.press(pg_temp.signup('One@example.test', now() + interval '2 hours'), now() + interval '2 hours');
+  assert cal_numbers(now() + interval '2 hours')->>'people' = '1', 'and came back';
+end $$;
+rollback;
