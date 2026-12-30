@@ -150,3 +150,95 @@ revoke all on function public.cal_day(timestamptz), public.cal_month_dates(date)
   from public, anon, authenticated;
 grant execute on function public.cal_day(timestamptz), public.cal_month_dates(date), public.cal_month_now(timestamptz), public.cal_over_at(public.cal_events)
   to service_role;
+
+-- ---------- an event, on the way in and out ----------
+-- Lays form fields over an event. The names are the ones the submit form sends. Fields that aren't there stay as they are.
+create or replace function public.cal_fill(e public.cal_events, p jsonb) returns public.cal_events
+language plpgsql stable set search_path = '' as $$
+declare
+  tz constant text := 'America/Toronto';
+  v_date text; v_start text; v_end text; v_price text;
+begin
+  e := jsonb_populate_record(e, (select jsonb_object_agg(key, nullif(btrim(value), '')) from jsonb_each_text(p)
+                                 where key in ('title','blurb','venue','area','ticket_url','handle')));
+  if p ?| array['date','start','end'] then
+    v_date  := coalesce(p->>'date', to_char(e.starts_at at time zone tz, 'YYYY-MM-DD'));
+    v_start := coalesce(p->>'start', to_char(e.starts_at at time zone tz, 'HH24:MI'));
+    v_end   := nullif(case when p ? 'end' then p->>'end' else to_char(e.ends_at at time zone tz, 'HH24:MI') end, '');
+    e.starts_at := (v_date || ' ' || v_start)::timestamp at time zone tz;
+    e.ends_at   := (v_date || ' ' || v_end)::timestamp at time zone tz;
+    if e.ends_at <= e.starts_at then                              -- 9 PM to 2 AM ends the next day
+      e.ends_at := ((v_date || ' ' || v_end)::timestamp + interval '1 day') at time zone tz;
+    end if;
+  end if;
+  if p ? 'views' then e.in_creative := p->'views' ? 'creative'; e.in_culture := p->'views' ? 'culture'; end if;
+  if p ? 'age' then e.age_limit := p->>'age'; end if;
+  if p ?| array['price','amount'] then
+    v_price := coalesce(p->>'price', case when e.is_free then 'free' when e.price_exact then 'exact' else 'from' end);
+    e.is_free := v_price = 'free';
+    e.price_exact := v_price = 'exact';
+    e.price_from := case when v_price <> 'free' then coalesce(nullif(p->>'amount', '')::numeric, e.price_from) end;
+  end if;
+  return e;
+end $$;
+
+-- What the page may see. The organizer's name and email are never in it.
+create or replace function public.cal_public(e public.cal_events) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object('id', e.id, 'slug', e.slug, 'title', e.title, 'blurb', e.blurb, 'starts_at', e.starts_at, 'ends_at', e.ends_at,
+    'venue', e.venue, 'area', e.area, 'creative', e.in_creative, 'culture', e.in_culture, 'free', e.is_free, 'price', e.price_from,
+    'price_exact', e.price_exact, 'age', e.age_limit, 'ticket_url', e.ticket_url, 'handle', e.handle, 'ours', e.is_ours,
+    'cancelled', e.status = 'cancelled', 'flyer', e.flyer_public) $$;
+
+-- ---------- submitting ----------
+-- One lead alert per ref. Contact rows are the ones that reach Jerome's phone, and this path doesn't use Brevo.
+create or replace function public.cal_alert(p_ref text, p_message text, p_now timestamptz default now()) returns void
+language sql set search_path = '' as $$
+  insert into public.gnd_site_requests (id, created_at, kind, name, email, service, message, page)
+  values (md5('cal-alert:' || p_ref)::uuid, p_now, 'contact', 'Events calendar', 'jerome.gasnoirdigital@gmail.com', 'Events alert', p_message, '/events/')
+  on conflict (id) do nothing $$;
+
+-- Saves the event, Jerome's alert and any help request together, or not at all. The function checks the fields first,
+-- the table's own rules are the second lock. 5 a day per organizer, 40 a day in total.
+create or replace function public.cal_submit(p jsonb, p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path = '' as $$
+declare e public.cal_events; v_email text := lower(btrim(p->>'email')); v_total int; v_slug text;
+begin
+  perform pg_advisory_xact_lock(hashtext('cal_submit'));          -- one at a time, so the limits hold
+  select * into e from public.cal_events where client_id = (p->>'client_id')::uuid;
+  if found then return jsonb_build_object('ok', true, 'id', e.id, 'rev', e.rev, 'again', true); end if;
+  if not (select submit_on from public.cal_state) then return '{"error":"closed"}'; end if;
+  if (select count(*) from public.cal_events where lower(organizer_email) = v_email and created_at > p_now - interval '24 hours') >= 5 then
+    return '{"error":"day_limit"}';
+  end if;
+  select count(*) into v_total from public.cal_events where created_at > p_now - interval '24 hours';
+  if v_total >= 40 then return '{"error":"full"}'; end if;
+
+  e := public.cal_fill(null, p);
+  loop                                                            -- two events can share a name and a day, so keep drawing until the link is free
+    v_slug := coalesce(nullif(public.net_norm_tag(e.title), ''), 'event') || '-' || (p->>'date') || '-' || left(md5(gen_random_uuid()::text), 4);
+    exit when not exists (select 1 from public.cal_events where slug = v_slug);
+  end loop;
+  insert into public.cal_events (client_id, slug, title, blurb, starts_at, ends_at, venue, area, in_creative, in_culture, is_free, price_from, price_exact,
+    age_limit, ticket_url, handle, organizer_name, organizer_email, help_wanted, permission_text, permission_version, src, created_at)
+  values ((p->>'client_id')::uuid, v_slug, e.title, e.blurb, e.starts_at, e.ends_at, e.venue, e.area, e.in_creative, e.in_culture, e.is_free, e.price_from, e.price_exact,
+    coalesce(e.age_limit, 'all'), e.ticket_url, e.handle, btrim(p->>'name'), v_email,
+    array(select jsonb_array_elements_text(p->'help')), p->>'permission_text', p->>'permission_version', nullif(p->>'src', ''), p_now)
+  returning * into e;
+
+  insert into public.cal_outbox (ref, kind, event_id, created_at) values ('alert:' || e.id, 'alert', e.id, p_now);
+  if e.help_wanted <> '{}' then
+    insert into public.gnd_site_requests (id, created_at, kind, name, email, service, message, page)
+    values (md5('cal-help:' || e.id)::uuid, p_now, 'contact', e.organizer_name, e.organizer_email, 'Event help',
+      'Wants help with ' || array_to_string(e.help_wanted, ', ') || ' for "' || e.title || '" on ' || to_char(public.cal_day(e.starts_at), 'FMMonth FMDD')
+      || '. https://gasnoir.digital/events/?e=' || e.slug, '/events/submit/');
+  end if;
+  if v_total = 39 then
+    perform public.cal_alert('full:' || public.cal_day(p_now), '40 events came in within 24 hours, so the form says it''s full. It opens again by itself as the 24 hours pass.', p_now);
+  end if;
+  return jsonb_build_object('ok', true, 'id', e.id, 'rev', e.rev, 'again', false);
+end $$;
+
+revoke all on function public.cal_fill(public.cal_events, jsonb), public.cal_public(public.cal_events), public.cal_alert(text, text, timestamptz),
+  public.cal_submit(jsonb, timestamptz) from public, anon, authenticated;
+grant execute on function public.cal_fill(public.cal_events, jsonb), public.cal_public(public.cal_events), public.cal_alert(text, text, timestamptz),
+  public.cal_submit(jsonb, timestamptz) to service_role;

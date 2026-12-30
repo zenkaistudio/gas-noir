@@ -31,3 +31,23 @@ wait
 won=$(q -c "select count(*) from cap_signups where guide_status = 'sending'")
 [ "$won" = 1 ] || { echo "race: $won sends got through, expected 1"; exit 1; }
 echo "two claims at once: one got through"
+
+# D4: ten submissions at the same moment, while nothing can be saved yet. The limits must hold: 5 for one organizer, 40 for everyone.
+submit() { q -c "select cal_submit(jsonb_build_object('client_id', gen_random_uuid(), 'title', 'Race test', 'date', cal_day(now()) + 30, 'start', '18:00', 'area', 'Leslieville',
+  'views', array['culture'], 'price', 'free', 'name', 'Test Organizer', 'email', '$1', 'permission_text', 'Test wording.', 'permission_version', 'test'))" > /dev/null; }
+ten_at_once() {
+  q -c "begin; lock table cal_events in share mode; select pg_sleep(3); commit" > /dev/null &
+  sleep 1
+  for i in 0 1 2 3 4 5 6 7 8 9; do submit "$(printf "$1" $i)" & done
+  wait
+}
+q -c "update cal_state set submit_on = true"
+ten_at_once same@example.test
+got=$(q -c "select count(*) from cal_events")
+[ "$got" = 5 ] || { echo "D4: $got events from one organizer, expected 5"; exit 1; }
+q -c "do \$\$ begin for i in 1..30 loop perform cal_submit(jsonb_build_object('client_id', gen_random_uuid(), 'title', 'Race test', 'date', cal_day(now()) + 30, 'start', '18:00', 'area', 'Leslieville',
+  'views', array['culture'], 'price', 'free', 'name', 'Test Organizer', 'email', 'o' || i || '@example.test', 'permission_text', 'Test wording.', 'permission_version', 'test')); end loop; end \$\$"
+ten_at_once new%s@example.test
+got=$(q -c "select count(*) from cal_events")
+[ "$got" = 40 ] || { echo "D4: $got events in a day, expected 40"; exit 1; }
+echo "D4: ten submissions at once, both limits held"
