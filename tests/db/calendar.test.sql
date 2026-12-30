@@ -1025,7 +1025,7 @@ begin;
 do $$
 declare want text; f text;
 begin
-  foreach want in array array['cal_list(p_from,p_to,p_slug,p_now)','cal_count(p_kind,p_event)','cal_submit(p,p_now)','cal_decide(p_id,p_rev,p_action,p,p_now)',
+  foreach want in array array['cal_list(p_from,p_to,p_slug,p_now)','cal_count(p_kind,p_event)','cal_submit(p,p_now)','cal_decide(p_id,p_rev,p_action,p,p_now)','cal_event(p_id,p_now)',
     'cal_outbox_due(p_limit,p_now)','cal_outbox_claim(p_id,p_now)','cal_outbox_done(p_id,p_send_key,p_outcome,p_now)','cal_outbox_again(p_id)','cal_issue_plan(p_now)',
     'cal_issue_claim(p_month,p_now)','cal_issue_move(p_month,p_to,p_claim,p_set,p_now)','cal_issue_note(p_month,p_claim,p_set,p_now)','cal_open(p_month,p_claim)',
     'cal_issue_events(p_month,p_now)','cal_numbers(p_now)','cal_tick_begin(p_now)','cal_expire(p_now)','cal_flyers_due(p_limit)','cal_flyer_done(p_id,p_public,p_gone)',
@@ -1047,5 +1047,17 @@ begin
     end loop;
     set local role service_role;
   end loop;
+end $$;
+rollback;
+
+-- ---------- one event, for the review page and the emails ----------
+begin;
+do $$
+declare v uuid;
+begin
+  update cal_state set submit_on = true;
+  v := pg_temp.submit();
+  assert cal_event(v, '2027-01-12 15:00+00') = (select cal_full(e, '2027-01-12 15:00+00') from cal_events e where id = v), 'the same as everywhere else';
+  assert cal_event(v)->>'organizer_email' = 'org@example.test' and cal_event(gen_random_uuid()) is null, 'everything about it, or nothing';
 end $$;
 rollback;

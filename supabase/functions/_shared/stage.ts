@@ -129,15 +129,23 @@ async function rpc(tx: Transaction, name: string, args: Row, now: string, key: s
 }
 
 // ---- Storage
+/* A real JPEG, 8 by 8, the kind that loads in steps. As text, the way the form sends a flyer. */
+export const SAMPLE_JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDACgcHiMeGSgjISMtKygwPGRBPDc3PHtYXUlkkYCZlo+AjIqgtObDoKrarYqMyP/L2u71////m8H////6/+b9//j/wgALCAAIAAgBAREA/8QA' +
+  'FAABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAA' +
+  'AAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oACAEBAAAAEH//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/EH//2Q==';
+
 async function storage(files: Map<string, Uint8Array>, path: string, method: string, init: RequestInit): Promise<Response> {
   const missing = () => Response.json({ statusCode: '404', error: 'not_found' }, { status: 400 });
+  const taken = () => Response.json({ statusCode: '409', error: 'Duplicate' }, { status: 400 });       // it never writes over a file unless asked to
   if (path.startsWith('sign/')) return files.has(path.slice(5)) ? Response.json({ signedURL: `/object/${path}?token=t` }) : missing();
   if (path === 'copy') {
-    const b = JSON.parse(String(init.body)), file = files.get(b.bucketId + '/' + b.sourceKey);
-    if (file) files.set((b.destinationBucket ?? b.bucketId) + '/' + b.destinationKey, file);
-    return file ? Response.json({}) : missing();
+    const b = JSON.parse(String(init.body)), file = files.get(b.bucketId + '/' + b.sourceKey), to = (b.destinationBucket ?? b.bucketId) + '/' + b.destinationKey;
+    if (!file || files.has(to)) return file ? taken() : missing();
+    files.set(to, file);
+    return Response.json({});
   }
   if (method === 'DELETE') return Response.json((JSON.parse(String(init.body)).prefixes as string[]).filter((p) => files.delete(path + '/' + p)).map((name) => ({ name })));
+  if (method === 'POST' && files.has(path)) return taken();
   if (method === 'POST') { files.set(path, new Uint8Array(await new Response(init.body).arrayBuffer())); return Response.json({ Key: path }); }
   const file = files.get(path.replace(/^public\//, ''));
   return file ? new Response(file as Uint8Array<ArrayBuffer>, { headers: { 'Content-Type': 'image/jpeg' } }) : missing();

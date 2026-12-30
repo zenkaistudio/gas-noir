@@ -264,6 +264,10 @@ language sql stable set search_path = '' as $$
     'email', (select jsonb_build_object('kind', o.kind, 'status', o.status) from public.cal_outbox o
               where o.event_id = e.id and o.kind in ('yes','no') order by o.created_at desc limit 1)) $$;
 
+-- One event with everything, for the review page and the emails. Null when it's gone.
+create or replace function public.cal_event(p_id uuid, p_now timestamptz default now()) returns jsonb language sql stable set search_path = '' as $$
+  select public.cal_full(e, p_now) from public.cal_events e where e.id = p_id $$;
+
 -- Jerome's decision and the organizer's email are saved together. p.fields = edited form fields, plus `ours`.
 -- p.flyer_path = a new flyer. p.reason goes with decline. Every action may carry fields and a flyer.
 create or replace function public.cal_decide(p_id uuid, p_rev int, p_action text, p jsonb default '{}', p_now timestamptz default now()) returns jsonb
@@ -310,9 +314,9 @@ begin
   return jsonb_build_object('result', 'ok', 'event', public.cal_full(n, p_now));
 end $$;
 
-revoke all on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz),
+revoke all on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz), public.cal_event(uuid, timestamptz),
   public.cal_decide(uuid, int, text, jsonb, timestamptz) from public, anon, authenticated;
-grant execute on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz),
+grant execute on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz), public.cal_event(uuid, timestamptz),
   public.cal_decide(uuid, int, text, jsonb, timestamptz) to service_role;
 
 -- ---------- single emails ----------

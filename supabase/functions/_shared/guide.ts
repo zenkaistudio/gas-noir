@@ -1,6 +1,7 @@
 // The first email after a sign-up, and what happens when somebody confirms or leaves. Used by `capture` and `guide`.
 // Free guide readers get the guide. Every other gasnoir.digital form gets "Confirm your email", once confirm_on is on.
 // The rules for tries, waits and limits are in the database: guide_due, guide_claim, guide_done.
+// `calendar` uses the general pieces too.
 
 export interface Env { get(key: string): string | undefined }
 type Fetch = typeof fetch;
@@ -8,9 +9,9 @@ type Fetch = typeof fetch;
 export type Row = Record<string, any>;
 export type Database = (path: string, method?: string, body?: unknown, prefer?: string) => Promise<Row[]>;
 
-const SITE = 'https://gasnoir.digital';
-const INBOX = 'jerome.gasnoirdigital@gmail.com';
-const MAILING_ADDRESS = '3 Summerland Terrace, Etobicoke, ON M9A 0B4';   // same address as CONSENT in capture/handler.ts
+export const SITE = 'https://gasnoir.digital';
+export const INBOX = 'jerome.gasnoirdigital@gmail.com';
+export const MAILING_ADDRESS = '3 Summerland Terrace, Etobicoke, ON M9A 0B4';   // same address as CONSENT in capture/handler.ts
 const PDF = '/storage/v1/object/sign/guides/wheres-the-money.pdf';
 const DAY = 24 * 3600;
 
@@ -24,12 +25,13 @@ export function databaseKey(env: Env): string {
 export function database(env: Env, doFetch: Fetch): Database {
   const url = (env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
   const key = databaseKey(env);
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', apikey: key };
+  const headers: Record<string, string> = { apikey: key };
   if (key.split('.').length === 3) headers.Authorization = 'Bearer ' + key;
   return async (path, method = 'GET', body, prefer = 'return=representation') => {
+    const file = body instanceof Blob;                                   // a flyer on its way to Storage
     const res = await doFetch(url + path, {
-      method, headers: { ...headers, Prefer: prefer }, signal: AbortSignal.timeout(10_000),
-      body: body === undefined ? undefined : JSON.stringify(body),
+      method, headers: { ...headers, 'Content-Type': file ? body.type : 'application/json', Prefer: prefer }, signal: AbortSignal.timeout(10_000),
+      body: file ? body : body === undefined ? undefined : JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`database ${res.status}`);
     const text = await res.text();
@@ -88,28 +90,32 @@ export async function claimEmail(db: Database, id: string): Promise<Row | undefi
   return (await db('/rest/v1/rpc/guide_claim', 'POST', { p_id: id }))[0];
 }
 
-/* Sends a claimed email once and records what happened. Anything unsent is picked up by /guide/retry. */
-export async function sendEmail(db: Database, env: Env, doFetch: Fetch, row: Row) {
-  const { subject, html } = letter(row);
-  let res: Response | null = null;
+/* Asks Brevo to send one email, once: it won't send twice for one key inside 30 minutes, so a lost reply can't become a second email.
+   Null means no answer. It may have gone out, so leave the row 'sending', and the next run asks again with the same key. */
+export async function sendOne(env: Env, doFetch: Fetch, mail: { to: string; subject: string; html: string; key: string; headers?: Record<string, string> }):
+  Promise<{ outcome: 'sent' | 'refused'; messageId: string | null } | null> {
+  let res: Response;
   try {
     res = await brevo(env, doFetch, '/smtp/email', {
       sender: { name: 'Gas Noir Digital', email: env.get('BREVO_SENDER') },
       replyTo: { email: INBOX, name: 'Jerome, Gas Noir Digital' },
-      to: [{ email: row.email }],
-      subject,
-      htmlContent: html,
-      // Brevo won't send twice for one key inside 30 minutes, so a lost reply can't become a second email.
-      headers: { 'List-Unsubscribe': `<mailto:${INBOX}?subject=Unsubscribe>`, idempotencyKey: row.guide_send_key },
+      to: [{ email: mail.to }],
+      subject: mail.subject,
+      htmlContent: mail.html,
+      headers: { ...mail.headers, idempotencyKey: mail.key },
     });
-  } catch { /* handled below */ }
-  // No answer: it may have gone out. Leave the row 'sending', and /guide/retry asks again with the same key.
-  if (!res) return;
+  } catch { return null; }
   const reply = await res.json().catch(() => ({}));
   const sent = res.ok || reply.code === 'duplicate_parameter';
-  if (!sent) console.error('sign-up email', res.status);                 // status only: no names or addresses in logs
-  await db('/rest/v1/rpc/guide_done', 'POST',
-    { p_id: row.id, p_send_key: row.guide_send_key, p_outcome: sent ? 'sent' : 'refused', p_message_id: reply.messageId ?? null });
+  if (!sent) console.error('email', res.status);                         // status only: no names or addresses in logs
+  return { outcome: sent ? 'sent' : 'refused', messageId: reply.messageId ?? null };
+}
+
+/* Sends a claimed email and records what happened. Anything unsent is picked up by /guide/retry. */
+export async function sendEmail(db: Database, env: Env, doFetch: Fetch, row: Row) {
+  const said = await sendOne(env, doFetch, { ...letter(row), to: row.email, key: row.guide_send_key, headers: { 'List-Unsubscribe': `<mailto:${INBOX}?subject=Unsubscribe>` } });
+  if (said) await db('/rest/v1/rpc/guide_done', 'POST',
+    { p_id: row.id, p_send_key: row.guide_send_key, p_outcome: said.outcome, p_message_id: said.messageId });
 }
 
 export async function sendWaiting(db: Database, env: Env, doFetch: Fetch, id: string) {

@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
-import { stage } from './stage.ts';
+import { database } from './guide.ts';
+import { SAMPLE_JPEG, stage } from './stage.ts';
 
 type Stage = Awaited<ReturnType<typeof stage>>;
 const brevo = (s: Stage, path: string, method = 'GET', body?: unknown) =>
@@ -66,9 +67,12 @@ Deno.test('stage: a Brevo campaign goes to the people on its list, all of them o
 Deno.test('stage: Storage keeps, signs, copies and deletes files', async () => {
   await using s = await stage();
   const at = 'https://db.example/storage/v1/object/', post = (path: string, body: BodyInit) => s.fetch(at + path, { method: 'POST', body });
-  await post('cal-pending/a.jpg', new Uint8Array([1, 2]));
+  const picture = Uint8Array.from(atob(SAMPLE_JPEG), (c) => c.charCodeAt(0));
+  await database(s.env, s.fetch)('/storage/v1/object/cal-pending/a.jpg', 'POST', new Blob([picture], { type: 'image/jpeg' }));
+  assertEquals(s.files.get('cal-pending/a.jpg'), picture);                            // byte for byte
   assert((await (await post('sign/cal-pending/a.jpg', '{}')).json()).signedURL.includes('cal-pending/a.jpg'));
-  await post('copy', JSON.stringify({ bucketId: 'cal-pending', sourceKey: 'a.jpg', destinationBucket: 'cal-flyers', destinationKey: 'b.jpg' }));
+  const copy = JSON.stringify({ bucketId: 'cal-pending', sourceKey: 'a.jpg', destinationBucket: 'cal-flyers', destinationKey: 'b.jpg' });
+  assertEquals([(await post('copy', copy)).status, (await post('copy', copy)).status, (await post('cal-pending/a.jpg', 'again')).status], [200, 400, 400]);   // never over a file that's there
   await s.fetch(at + 'cal-pending', { method: 'DELETE', body: '{"prefixes":["a.jpg"]}' });
   assertEquals([...s.files.keys()], ['guides/wheres-the-money.pdf', 'cal-flyers/b.jpg']);
   assertEquals((await post('sign/cal-pending/a.jpg', '{}')).status, 400);
