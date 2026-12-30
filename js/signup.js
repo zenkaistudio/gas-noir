@@ -354,7 +354,7 @@
     consent.appendChild(span);
     var slot = el('div', { class: 'signup-turnstile' });
     var status = el('p', { class: 'signup-status', role: 'status', 'aria-live': 'polite' });
-    var before = form.hasAttribute('data-signup-unlock') ? form.querySelector('[type="submit"]') : null;   // null = at the end
+    var before = form.matches('[data-signup-unlock], [data-signup-box-first]') ? form.querySelector('[type="submit"]') : null;   // null = at the end
     form.insertBefore(consent, before);
     form.insertBefore(slot, before);
     form.appendChild(status);

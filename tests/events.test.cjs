@@ -38,7 +38,7 @@ test('F16 confirm page: the answer from our server becomes the right words, and 
   assert.deepEqual(seen[0], ['https://zvwriojpfjbcyszovggk.supabase.co/functions/v1/guide/open', 'POST', { token: CODE }]);
 });
 
-const PAGES = ['events/confirm/index.html'];
+const PAGES = fs.readdirSync(path.join(site, 'events'), { recursive: true }).filter((f) => f.endsWith('.html')).map((f) => 'events/' + f);
 test('events pages: one h1, one main, the site menu and footer, versioned files that exist, no inline script', () => {
   const block = (html, tag) => html.slice(html.indexOf('<' + tag), html.indexOf('</' + tag + '>')).replace(/\s+/g, ' ');
   for (const page of PAGES) {
@@ -49,6 +49,9 @@ test('events pages: one h1, one main, the site menu and footer, versioned files 
     assert.doesNotMatch(html, /<script(?![^>]* src=)/, page + ': the site only allows script files');
     for (const [, file] of html.matchAll(/(?:src|href)="\/((?:js|css)\/[^"?]+)\?v=\d{8}"/g)) assert.ok(fs.existsSync(path.join(site, file)), file);
     assert.doesNotMatch(html, /(?:src|href)="\/(?:js|css)\/[^"?]+"/, page + ': every script and style needs ?v=');
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], page + ': an id used twice takes the name off a field');
+    for (const [, id] of html.matchAll(/ for="([^"]+)"/g)) assert.ok(new RegExp(`<(input|textarea|select)[^>]* id="${id}"`).test(html), page + ' ' + id);
   }
 });
 
@@ -74,4 +77,41 @@ test('the phone menu opens under the bar, so its button can close it, and while 
   assert.match(rule('.mobile-nav.open'), /visibility: visible/);
   assert.equal(css.split('.nav-hamburger[aria-expanded="true"] span').length - 1, 3);   // the X
   for (const f of ['js/main.js', 'js/pages.js']) assert.match(read(f), /setAttribute\('aria-expanded'/, f);
+});
+
+// ---- the calendar page
+const E = require('../js/events.js');
+const one = { id: 'x', slug: 'first-cut-2027-02-25-ab12', title: 'First Cut' };
+
+test('B4 calendar page: asks for this month and the next, the night before them, and the event in a share link', () => {
+  assert.deepEqual(E.ask(Date.parse('2027-01-31T17:00:00Z'), 'first-cut'), { p_from: '2026-12-31', p_to: '2027-03-01', p_slug: 'first-cut' });
+  assert.deepEqual(E.ask(Date.parse('2027-12-31T17:00:00Z'), null), { p_from: '2027-11-30', p_to: '2028-02-01', p_slug: null });
+});
+
+test('B4 share: the phone\u2019s own sheet first, nothing when they close it, and the link is copied only when there is no sheet', async () => {
+  const seen = [], link = 'https://gasnoir.digital/events/?e=' + one.slug;
+  const phone = (err) => ({ share: async (d) => { seen.push(d); if (err) throw Object.assign(new Error(), { name: err }); }, clipboard: { writeText: async (t) => { seen.push(t); } } });
+  assert.equal(await E.share(one, phone()), 'shared');
+  assert.equal(await E.share(one, phone('AbortError')), 'cancelled');
+  assert.deepEqual(seen, [{ title: 'First Cut', url: link }, { title: 'First Cut', url: link }]);
+  assert.equal(await E.share(one, phone('NotAllowedError')), 'copied');
+  assert.equal(await E.share(one, { clipboard: { writeText: async (t) => { assert.equal(t, link); } } }), 'copied');
+  assert.equal(await E.share(one, {}), 'failed');
+});
+
+test('U2 what an organizer typed only ever goes onto a page as text', () => {
+  for (const f of fs.readdirSync(path.join(site, 'js')).filter((f) => /^(events|photo)/.test(f))) assert.doesNotMatch(read('js/' + f), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function/, f);
+  assert.match(read('js/events.js'), /href: e\.ticket_url[^}]*rel: 'noopener nofollow ugc'/);
+});
+
+test('both public pages: search can find them, a shared link has a picture, visits are counted, and they say something without JavaScript', () => {
+  for (const page of ['events/', 'events/submit/'].filter((p) => fs.existsSync(path.join(site, p + 'index.html')))) {
+    const html = read(page + 'index.html');
+    assert.ok(html.includes(`<link rel="canonical" href="https://gasnoir.digital/${page}" />`), page);
+    assert.match(html, /property="og:image" content="https:\/\/gasnoir\.digital\/assets\/events\/og-events\.png"/);
+    assert.doesNotMatch(html, /noindex/);
+    assert.match(html, /cloudflareinsights/);
+    assert.match(html, /<noscript>/);
+    assert.match(html, /data-signup-source="events-(calendar|organizer)"[^>]*data-signup-consent="gnd-events-2027-01-v1-draft"/);
+  }
 });
