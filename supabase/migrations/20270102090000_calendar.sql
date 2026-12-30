@@ -242,3 +242,75 @@ revoke all on function public.cal_fill(public.cal_events, jsonb), public.cal_pub
   public.cal_submit(jsonb, timestamptz) from public, anon, authenticated;
 grant execute on function public.cal_fill(public.cal_events, jsonb), public.cal_public(public.cal_events), public.cal_alert(text, text, timestamptz),
   public.cal_submit(jsonb, timestamptz) to service_role;
+
+-- ---------- deciding ----------
+-- What Jerome can do with an event right now. Anything else is refused. An event that's over can't be approved.
+create or replace function public.cal_moves(e public.cal_events, p_now timestamptz default now()) returns text[]
+language sql stable set search_path = '' as $$
+  select array_remove(case e.status
+      when 'pending'   then array['approve','decline','decline_quiet','edit']
+      when 'approved'  then array['edit','cancel','remove']
+      when 'cancelled' then array['approve','edit']
+      when 'declined'  then array['approve']
+      when 'removed'   then array['approve']
+      else '{}' end, case when public.cal_over_at(e) <= p_now then 'approve' end) $$;
+
+-- Everything the review page and the emails to Jerome need.
+create or replace function public.cal_full(e public.cal_events, p_now timestamptz default now()) returns jsonb
+language sql stable set search_path = '' as $$
+  select public.cal_public(e) || jsonb_build_object('status', e.status, 'rev', e.rev, 'organizer_name', e.organizer_name, 'organizer_email', e.organizer_email,
+    'help_wanted', e.help_wanted, 'permission_text', e.permission_text, 'decline_reason', e.decline_reason, 'decided_at', e.decided_at,
+    'created_at', e.created_at, 'flyer_path', e.flyer_path, 'flyer_public', e.flyer_public, 'moves', public.cal_moves(e, p_now),
+    'email', (select jsonb_build_object('kind', o.kind, 'status', o.status) from public.cal_outbox o
+              where o.event_id = e.id and o.kind in ('yes','no') order by o.created_at desc limit 1)) $$;
+
+-- Jerome's decision and the organizer's email are saved together. p.fields = edited form fields, plus `ours`.
+-- p.flyer_path = a new flyer. p.reason goes with decline. Every action may carry fields and a flyer.
+create or replace function public.cal_decide(p_id uuid, p_rev int, p_action text, p jsonb default '{}', p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path = '' as $$
+declare
+  e public.cal_events; n public.cal_events; v_reason text := nullif(btrim(p->>'reason'), '');
+  v_to text := case p_action when 'approve' then 'approved' when 'decline' then 'declined' when 'decline_quiet' then 'declined'
+                             when 'cancel' then 'cancelled' when 'remove' then 'removed' end;
+begin
+  select * into e from public.cal_events where id = p_id for update;
+  if not found then return '{"result":"refused","event":null}'; end if;
+  if e.status = v_to then return jsonb_build_object('result', 'already', 'event', public.cal_full(e, p_now)); end if;   -- before the rev: a second tap has an old one
+  if e.rev is distinct from p_rev then return jsonb_build_object('result', 'changed', 'event', public.cal_full(e, p_now)); end if;
+  begin
+    n := public.cal_fill(e, coalesce(p->'fields', '{}'));
+    if not coalesce(p_action = any(public.cal_moves(n, p_now)), false) then
+      return jsonb_build_object('result', 'refused', 'event', public.cal_full(e, p_now));
+    end if;
+    if p_action = 'decline' and v_reason is null then
+      return jsonb_build_object('result', 'fields', 'event', public.cal_full(e, p_now));
+    end if;
+    if p ? 'flyer_path' then
+      n.flyer_path := p->>'flyer_path';
+      n.flyer_trash := array_remove(e.flyer_trash || e.flyer_path, null);
+    end if;
+    update public.cal_events set rev = rev + 1, status = coalesce(v_to, status),
+      decided_at = case when v_to is null then decided_at else p_now end,
+      decline_reason = case when p_action = 'decline' then v_reason when v_to is null then decline_reason end,
+      title = n.title, blurb = n.blurb, starts_at = n.starts_at, ends_at = n.ends_at, venue = n.venue, area = n.area,
+      in_creative = n.in_creative, in_culture = n.in_culture, is_free = n.is_free, price_from = n.price_from, price_exact = n.price_exact,
+      age_limit = n.age_limit, ticket_url = n.ticket_url, handle = n.handle, is_ours = coalesce((p->'fields'->>'ours')::boolean, is_ours),
+      flyer_path = n.flyer_path, flyer_trash = n.flyer_trash
+    where id = p_id returning * into n;
+  exception when check_violation or not_null_violation or data_exception then      -- a field that breaks the table's rules
+    return jsonb_build_object('result', 'fields', 'event', public.cal_full(e, p_now));
+  end;
+  if p_action = 'approve' then                                    -- a yes that never went out gets its turn again, one that did stays sent
+    insert into public.cal_outbox as o (ref, kind, event_id, created_at) values ('decision:' || p_id || ':approved', 'yes', p_id, p_now)
+    on conflict (ref) do update set status = 'pending', attempts = 0, asked_again = false, claimed_at = null, created_at = p_now
+      where o.status in ('dropped','failed');
+  elsif p_action = 'decline' then
+    insert into public.cal_outbox (ref, kind, event_id, created_at) values ('decision:' || p_id || ':declined', 'no', p_id, p_now);
+  end if;
+  return jsonb_build_object('result', 'ok', 'event', public.cal_full(n, p_now));
+end $$;
+
+revoke all on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz),
+  public.cal_decide(uuid, int, text, jsonb, timestamptz) from public, anon, authenticated;
+grant execute on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz),
+  public.cal_decide(uuid, int, text, jsonb, timestamptz) to service_role;

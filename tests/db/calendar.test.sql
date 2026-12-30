@@ -139,3 +139,90 @@ begin
   end loop;
 end $$;
 rollback;
+
+-- ---------- deciding ----------
+-- Does it the way the review page does: with the rev that's there now. Gives back the result word.
+create function pg_temp.act(p uuid, act text, extra jsonb default '{}', at timestamptz default '2027-01-13 15:00+00') returns text language sql as $$
+  select public.cal_decide(p, (select rev from public.cal_events where id = p), act, extra, at)->>'result' $$;
+create function pg_temp.letter(p_ref text) returns text language sql as $$ select status from public.cal_outbox where ref = p_ref $$;
+
+begin;
+do $$
+declare
+  t1 timestamptz := '2027-01-13 15:00+00';
+  v uuid; r jsonb; e cal_events; st text; act text; want text; f jsonb;
+  -- the spec's table of moves, plus edit. Anything not here must be refused.
+  moves jsonb := '{"pending":{"approve":"approved","decline":"declined","decline_quiet":"declined","edit":"pending"},
+    "declined":{"approve":"approved"}, "approved":{"cancel":"cancelled","remove":"removed","edit":"approved"},
+    "cancelled":{"approve":"approved","edit":"cancelled"}, "removed":{"approve":"approved"}, "expired":{}}';
+begin
+  update cal_state set submit_on = true;
+
+  -- D6: every status against every action
+  v := pg_temp.submit();
+  foreach st in array array['pending','declined','approved','cancelled','removed','expired'] loop
+    foreach act in array array['approve','decline','decline_quiet','edit','cancel','remove','nonsense'] loop
+      delete from cal_outbox where event_id = v;
+      update cal_events set status = st, rev = 7 where id = v;
+      want := moves->st->>act;
+      r := cal_decide(v, 7, act, '{"reason":"Not a community event."}', t1);
+      select * into e from cal_events where id = v;
+      if want is null then
+        assert r->>'result' = case when st = case act when 'approve' then 'approved' when 'decline' then 'declined' when 'decline_quiet' then 'declined'
+                              when 'cancel' then 'cancelled' when 'remove' then 'removed' end then 'already' else 'refused' end, st || ' ' || act || ' gave ' || (r->>'result');
+        assert e.status = st and e.rev = 7 and not exists (select 1 from cal_outbox where event_id = v), st || ' ' || act || ' changed something';
+      else
+        assert r->>'result' = 'ok' and e.status = want and e.rev = 8, st || ' ' || act || ' gave ' || (r->>'result') || ', ' || e.status;
+        assert r->'event' = cal_full(e, t1), 'the answer shows the new version';
+        assert (select array_agg(kind) from cal_outbox where event_id = v)
+               is not distinct from case act when 'approve' then array['yes'] when 'decline' then array['no'] end, st || ' ' || act || ' emails';
+      end if;
+      assert (select array_agg(k order by k) from jsonb_object_keys(moves->st) k) is not distinct from
+             (select array_agg(k order by k) from unnest(cal_moves(jsonb_populate_record(e, jsonb_build_object('status', st)), t1)) k), 'moves shown for ' || st;
+    end loop;
+  end loop;
+
+  -- two taps, and somebody else's change in between
+  v := pg_temp.submit();
+  assert cal_decide(v, 1, 'edit', '{"fields":{"venue":"Test Hall"}}', t1)->>'result' = 'ok', 'edit';
+  r := cal_decide(v, 1, 'approve', '{}', t1);
+  assert r->>'result' = 'changed' and r->'event'->>'venue' = 'Test Hall' and r->'event'->>'status' = 'pending', 'shows the new version, changes nothing';
+  assert cal_decide(v, 2, 'approve', '{}', t1)->>'result' = 'ok' and cal_decide(v, 2, 'approve', '{}', t1)->>'result' = 'already', 'second tap';
+  assert (select count(*) from cal_outbox where event_id = v and kind = 'yes') = 1, 'one yes';
+
+  -- edits: only what was sent changes, times stay put unless a time was sent
+  assert cal_decide(v, 3, 'edit', '{"fields":{"title":"Makers Brunch","end":"14:30","price":"from","ours":true}}', t1)->>'result' = 'ok', 'edit after approving';
+  select * into e from cal_events where id = v;
+  assert e.title = 'Makers Brunch' and e.starts_at = '2027-02-07 16:00+00' and e.ends_at = '2027-02-07 19:30+00' and e.price_from = 15 and not e.price_exact
+     and e.is_ours and e.venue = 'Test Hall' and e.area = 'Little Jamaica' and e.slug like 'black-makers-brunch%', 'edited, same share link';
+  assert pg_temp.act(v, 'edit', '{"fields":{"date":"2027-02-14"}}') = 'ok', 'new date';
+  select * into e from cal_events where id = v;
+  assert e.starts_at = '2027-02-14 16:00+00' and e.ends_at = '2027-02-14 19:30+00' and e.is_ours, 'both ends move together';
+  foreach f in array array['{"title":""}', '{"venue":"","area":""}', '{"views":[]}', '{"price":"from","amount":"-1"}', '{"amount":"lots"}', '{"date":"soon"}',
+                           '{"ticket_url":"http://x.test"}', '{"ours":"maybe"}']::jsonb[] loop
+    assert pg_temp.act(v, 'edit', jsonb_build_object('fields', f)) = 'fields', 'accepted ' || f;
+  end loop;
+  assert pg_temp.act(v, 'edit', '{"flyer_path":"../secret.jpg"}') = 'fields', 'odd file name';
+  assert (select rev from cal_events where id = v) = 5, 'a refused edit changes nothing';
+
+  -- a decline without a reason isn't a decline with one
+  v := pg_temp.submit();
+  assert pg_temp.act(v, 'decline', '{"reason":" "}') = 'fields' and pg_temp.act(v, 'decline', jsonb_build_object('reason', repeat('x', 301))) = 'fields', 'reason';
+  assert pg_temp.act(v, 'decline', '{"reason":"It''s outside Toronto."}') = 'ok', 'decline';
+  assert (select decline_reason from cal_events where id = v) = 'It''s outside Toronto.', 'reason kept';
+  assert pg_temp.act(v, 'approve') = 'ok', 'changed his mind';
+  assert (select decline_reason from cal_events where id = v) is null, 'the old reason is gone';
+
+  -- a new flyer: the old file goes in the trash list
+  assert pg_temp.act(v, 'edit', jsonb_build_object('flyer_path', v || '/aaaaaaaa.jpg')) = 'ok', 'first flyer';
+  assert pg_temp.act(v, 'edit', jsonb_build_object('flyer_path', v || '/bbbbbbbb.jpg')) = 'ok', 'second flyer';
+  select * into e from cal_events where id = v;
+  assert e.flyer_path = v || '/bbbbbbbb.jpg' and e.flyer_trash = array[v || '/aaaaaaaa.jpg'], 'replaced';
+
+  -- an event that's over can't be approved, unless the same press fixes its date
+  v := pg_temp.submit();
+  assert pg_temp.act(v, 'approve', at => '2027-02-07 20:00+00') = 'refused', 'four hours after it started';
+  assert pg_temp.act(v, 'approve', '{"fields":{"date":"2027-02-21"}}', '2027-02-07 20:00+00') = 'ok', 'with a new date';
+  assert cal_decide(gen_random_uuid(), 1, 'approve', '{}', t1) = '{"result":"refused","event":null}', 'no such event';
+end $$;
+rollback;

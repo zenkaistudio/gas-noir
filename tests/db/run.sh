@@ -51,3 +51,13 @@ ten_at_once new%s@example.test
 got=$(q -c "select count(*) from cal_events")
 [ "$got" = 40 ] || { echo "D4: $got events in a day, expected 40"; exit 1; }
 echo "D4: ten submissions at once, both limits held"
+
+# D5: two approvals at the same moment make one decision and one email
+id=$(q -c "select id from cal_events limit 1")
+q -c "begin; select cal_decide('$id', 1, 'approve')->>'result'; select pg_sleep(2); commit" > /dev/null &
+sleep 1
+second=$(q -c "select cal_decide('$id', 1, 'approve')->>'result'")
+wait
+got=$(q -c "select (select status || ' ' || rev from cal_events where id = '$id') || ' ' || count(*) from cal_outbox where event_id = '$id' and kind = 'yes'")
+[ "$second, $got" = "already, approved 2 1" ] || { echo "D5: $second, $got"; exit 1; }
+echo "D5: two approvals at once, one decision, one email"
