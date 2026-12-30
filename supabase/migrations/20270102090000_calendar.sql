@@ -729,3 +729,66 @@ revoke all on function public.cal_contact_add(text, uuid, timestamptz), public.c
   public.net_remove_contact(text) from public, anon, authenticated;
 grant execute on function public.cal_contact_add(text, uuid, timestamptz), public.cal_contacts_add(int, timestamptz), public.cal_mirror_optouts(timestamptz),
   public.net_remove_contact(text) to service_role;
+
+-- ---------- every 15 minutes, and once a day ----------
+-- Starts a run: notes the time, gives back the switches, and says if today's clean-up is still to do.
+create or replace function public.cal_tick_begin(p_now timestamptz default now()) returns jsonb language plpgsql set search_path = '' as $$
+declare s public.cal_state;
+begin
+  select * into s from public.cal_state for update;
+  update public.cal_state set last_tick_at = p_now, last_cleanup_on = public.cal_day(p_now) where s.id;
+  return jsonb_build_object('clean', s.last_cleanup_on is distinct from public.cal_day(p_now),
+    'state', jsonb_build_object('confirm_on', s.confirm_on, 'submit_on', s.submit_on, 'is_open', s.is_open, 'email_on', s.email_on));
+end $$;
+
+-- Closes events nobody decided on before they were over. Queues one reminder for the ones waiting more than 48 hours.
+create or replace function public.cal_expire(p_now timestamptz default now()) returns int language plpgsql set search_path = '' as $$
+declare v_expired int;
+begin
+  update public.cal_events e set status = 'expired', rev = rev + 1, decided_at = p_now where status = 'pending' and public.cal_over_at(e) <= p_now;
+  get diagnostics v_expired = row_count;
+  insert into public.cal_outbox (ref, kind, event_id, created_at)
+    select 'reminder:' || id, 'reminder', id, p_now from public.cal_events where status = 'pending' and created_at <= p_now - interval '48 hours'
+    on conflict (ref) do nothing;
+  return v_expired;
+end $$;
+
+-- Where storage isn't what it should be. The public copy is there only for an approved or cancelled event.
+create or replace function public.cal_flyers_due(p_limit int) returns table (id uuid, flyer_path text, flyer_public text, wanted text, flyer_trash text[])
+language sql stable set search_path = '' as $$
+  select e.id, e.flyer_path, e.flyer_public, w.wanted, e.flyer_trash
+  from public.cal_events e, lateral (select case when e.status in ('approved','cancelled') then e.flyer_path end as wanted) w
+  where w.wanted is distinct from e.flyer_public or e.flyer_trash <> '{}'
+  order by e.decided_at limit p_limit $$;
+
+-- Saves what's really in storage now: the public copy (or null), and which replaced files are gone. A file replaced in the meantime stays listed.
+create or replace function public.cal_flyer_done(p_id uuid, p_public text, p_gone text[] default '{}') returns void
+language sql set search_path = '' as $$
+  update public.cal_events set flyer_public = p_public, flyer_trash = array(select f from unnest(flyer_trash) f where f <> all(p_gone)) where id = p_id $$;
+
+-- Declined, taken down or expired for 90 days. Their files go first, then cal_cleanup.
+create or replace function public.cal_cleanup_due(p_now timestamptz default now()) returns table (id uuid, flyer_path text, flyer_public text, flyer_trash text[])
+language sql stable set search_path = '' as $$
+  select e.id, e.flyer_path, e.flyer_public, e.flyer_trash from public.cal_events e
+  where e.status in ('declined','removed','expired') and e.decided_at <= p_now - interval '90 days' $$;
+
+-- Deletes those events, once their files are gone, with their help request. Twelve months after any other event, clears the
+-- organizer's name and email and deletes the help request that copied them. The contact list isn't touched.
+create or replace function public.cal_cleanup(p_gone uuid[], p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path = '' as $$
+declare v_events uuid[]; v_scrubbed uuid[]; v_helps int;
+begin
+  with x as (delete from public.cal_events where id = any(p_gone) and id in (select d.id from public.cal_cleanup_due(p_now) d) returning id)
+    select coalesce(array_agg(id), '{}') into v_events from x;
+  with x as (update public.cal_events e set organizer_name = null, organizer_email = null
+             where organizer_email is not null and public.cal_over_at(e) <= p_now - interval '12 months' returning id)
+    select coalesce(array_agg(id), '{}') into v_scrubbed from x;
+  delete from public.gnd_site_requests where id in (select md5('cal-help:' || x)::uuid from unnest(v_events || v_scrubbed) x);
+  get diagnostics v_helps = row_count;
+  return jsonb_build_object('events', cardinality(v_events), 'scrubbed', cardinality(v_scrubbed), 'helps', v_helps);
+end $$;
+
+revoke all on function public.cal_tick_begin(timestamptz), public.cal_expire(timestamptz), public.cal_flyers_due(int), public.cal_flyer_done(uuid, text, text[]),
+  public.cal_cleanup_due(timestamptz), public.cal_cleanup(uuid[], timestamptz) from public, anon, authenticated;
+grant execute on function public.cal_tick_begin(timestamptz), public.cal_expire(timestamptz), public.cal_flyers_due(int), public.cal_flyer_done(uuid, text, text[]),
+  public.cal_cleanup_due(timestamptz), public.cal_cleanup(uuid[], timestamptz) to service_role;

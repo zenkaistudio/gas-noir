@@ -747,3 +747,91 @@ begin
   assert (select unsubscribed_at from cap_signups where id = a) = feb and (select unsubscribed_at from cap_signups where id = b) is null, 'only the old one';
 end $$;
 rollback;
+
+-- ---------- every 15 minutes, and once a day ----------
+begin;
+do $$
+declare
+  t0 timestamptz := '2027-01-12 15:00+00'; a uuid; b uuid; f text; r record; e cal_events;
+begin
+  update cal_state set submit_on = true;
+
+  -- the run notes its time, and cleans up once a Toronto day
+  assert cal_tick_begin(t0) = '{"clean":true,"state":{"confirm_on":false,"submit_on":true,"is_open":false,"email_on":false}}', 'first run';
+  assert cal_tick_begin(t0 + interval '15 minutes')->>'clean' = 'false' and cal_tick_begin('2027-01-13 04:59+00')->>'clean' = 'false', 'same day in Toronto';
+  assert cal_tick_begin('2027-01-13 05:00+00')->>'clean' = 'true', 'next day';
+  assert (select last_tick_at from cal_state) = '2027-01-13 05:00+00', 'time noted';
+
+  -- waiting over 48 hours: one reminder. Over before anyone decided: expired
+  a := pg_temp.submit('{"date":"2027-01-20"}');
+  assert cal_expire(t0 + interval '47 hours') = 0 and pg_temp.letter('reminder:' || a) is null, 'not yet';
+  assert cal_expire(t0 + interval '48 hours') = 0 and cal_expire(t0 + interval '49 hours') = 0, 'still waiting';
+  assert pg_temp.letter('reminder:' || a) = 'pending', 'one reminder';
+  assert cal_expire('2027-01-20 19:59+00') = 0 and cal_expire('2027-01-20 20:00+00') = 1, 'four hours after it started';
+  select * into e from cal_events where id = a;
+  assert e.status = 'expired' and e.rev = 2 and e.decided_at = '2027-01-20 20:00+00', 'expired';
+  assert cal_expire('2027-01-21 20:00+00') = 0, 'once';
+
+  -- flyers: private until approved, there while cancelled, gone when taken down
+  b := pg_temp.submit(); f := b || '/aaaaaaaa.jpg';
+  perform pg_temp.act(b, 'edit', jsonb_build_object('flyer_path', f));
+  assert not exists (select 1 from cal_flyers_due(20)), 'waiting events stay private';
+  perform pg_temp.act(b, 'approve');
+  select * into r from cal_flyers_due(20);
+  assert r.id = b and r.wanted = f and r.flyer_public is null, 'copy it';
+  assert exists (select 1 from cal_flyers_due(20)), 'a failed copy comes back next run';
+  perform cal_flyer_done(b, f);
+  perform pg_temp.act(b, 'cancel');
+  assert not exists (select 1 from cal_flyers_due(20)), 'cancelled keeps its flyer';
+  perform pg_temp.act(b, 'approve');
+  perform pg_temp.act(b, 'edit', jsonb_build_object('flyer_path', b || '/bbbbbbbb.jpg'));
+  select * into r from cal_flyers_due(20);
+  assert r.wanted = b || '/bbbbbbbb.jpg' and r.flyer_public = f and r.flyer_trash = array[f], 'replace it, delete the old one';
+  perform pg_temp.act(b, 'edit', jsonb_build_object('flyer_path', b || '/cccccccc.jpg'));     -- replaced again while that run was busy
+  perform cal_flyer_done(b, b || '/bbbbbbbb.jpg', array[f]);
+  select * into r from cal_flyers_due(20);
+  assert r.wanted = b || '/cccccccc.jpg' and r.flyer_trash = array[b || '/bbbbbbbb.jpg'], 'nothing forgotten';
+  perform cal_flyer_done(b, b || '/cccccccc.jpg', r.flyer_trash);
+  assert not exists (select 1 from cal_flyers_due(20)), 'all in place';
+  assert (select rev from cal_events where id = b) = 7, 'moving files is not a change to the event';
+  perform pg_temp.act(b, 'remove');
+  select * into r from cal_flyers_due(20);
+  assert r.wanted is null and r.flyer_public = b || '/cccccccc.jpg', 'taken down: delete the public copy';
+  perform cal_flyer_done(b, null);
+end $$;
+rollback;
+
+begin;
+do $$
+declare
+  day90 timestamptz := '2027-04-13 15:00+00'; year1 timestamptz := '2028-02-07 20:00+00';
+  gone uuid; back uuid; kept uuid; over uuid; e cal_events;
+begin
+  -- D8: clean-up deletes what it should, help rows included, and nothing else
+  update cal_state set submit_on = true;
+  gone := pg_temp.submit('{"email":"gone@example.test","help":["flyers"]}'); perform pg_temp.act(gone, 'decline', '{"reason":"No."}');
+  back := pg_temp.submit('{"email":"back@example.test","date":"2027-05-01"}'); perform pg_temp.act(back, 'approve'); perform pg_temp.act(back, 'remove');
+  kept := pg_temp.submit('{"email":"kept@example.test","help":["tickets"]}'); perform pg_temp.act(kept, 'approve');
+  over := pg_temp.submit('{"email":"over@example.test","date":"2027-01-13","start":"05:00"}');
+  assert cal_expire('2027-01-13 15:00+00') = 1, 'nobody decided in time';
+  insert into gnd_site_requests (kind, email, message) values ('contact', 'kept@example.test', 'A normal message');
+  perform net_upsert_contact('{"full_name":"Kept","email":"kept@example.test","source":"website"}');
+
+  assert not exists (select 1 from cal_cleanup_due(day90 - interval '1 day')), 'not before 90 days';
+  assert (select count(*) from cal_cleanup_due(day90)) = 3, 'declined, taken down and expired';
+  perform pg_temp.act(back, 'approve', at => day90);              -- restored while the files were being deleted
+  assert cal_cleanup(array[gone, back, kept, over], day90) = '{"events":2,"scrubbed":0,"helps":1}', 'only what is due';
+  assert (select array_agg(id order by organizer_email) from cal_events) = array[back, kept], 'the others stay';
+  assert not exists (select 1 from cal_outbox where event_id = gone), 'its emails go with it';
+  assert (select count(*) from gnd_site_requests) = 2, 'only its own help request';
+  assert cal_cleanup('{}', day90) = '{"events":0,"scrubbed":0,"helps":0}', 'nothing without its files gone';
+
+  assert cal_cleanup('{}', year1 - interval '1 second') = '{"events":0,"scrubbed":0,"helps":0}', 'not before 12 months';
+  assert cal_cleanup('{}', year1) = '{"events":0,"scrubbed":1,"helps":1}', '12 months after the event';
+  select * into e from cal_events where id = kept;
+  assert e.organizer_name is null and e.organizer_email is null and e.title = 'Black Makers Brunch' and e.status = 'approved', 'the event stays, the person goes';
+  assert (select organizer_email from cal_events where id = back) = 'back@example.test', 'the later one waits its turn';
+  assert (select array_agg(message) from gnd_site_requests) = array['A normal message'], 'other requests stay';
+  assert exists (select 1 from net_contacts where email = 'kept@example.test'), 'the contact list keeps them until they ask';
+end $$;
+rollback;
