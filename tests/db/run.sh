@@ -1,14 +1,22 @@
 #!/bin/sh
 # Database rules, checked in a throwaway Postgres. Touches nothing real. Needs Docker.
+# The calendar builds on the contact list, so it needs that project's files too: NET_DB_DIR says where.
 set -eu
 cd "$(dirname "$0")/../.."
+net=${NET_DB_DIR:-../../network-blast/db}
+[ -f "$net/net_006_calendar_and_inner_circle.sql" ] || { echo "contact list files not found in $net, set NET_DB_DIR"; exit 1; }
 name=gnd-guide-test-$$
 docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test postgres:16 >/dev/null
 trap 'docker stop "$name" >/dev/null' EXIT
 until docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -q; do sleep 1; done
-q() { docker exec -i -e PGPASSWORD=test "$name" psql -h 127.0.0.1 -U postgres -qAt -v ON_ERROR_STOP=1 "$@"; }
+q() { docker exec -i -e PGPASSWORD=test -e PGOPTIONS='-c client_min_messages=warning' "$name" psql -h 127.0.0.1 -U postgres -qAt -v ON_ERROR_STOP=1 "$@"; }
 q < tests/db/stub.sql
 q < supabase/migrations/20261218120000_cap_signups.sql
+for f in "$net"/net_00[1-6]_*.sql; do q < "$f"; done
+q < supabase/migrations/20270102090000_calendar.sql
+q < supabase/migrations/20270102090000_calendar.sql   # twice: running it again must be harmless
+q < tests/db/calendar.test.sql   # first: it leaves nothing behind
+echo "calendar database rules: all passed"
 q < tests/db/guide.test.sql
 
 # One address has one send left. The first claim is still open when the second arrives: only one may win.
