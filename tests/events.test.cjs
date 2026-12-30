@@ -115,3 +115,21 @@ test('both public pages: search can find them, a shared link has a picture, visi
     assert.match(html, /data-signup-source="events-(calendar|organizer)"[^>]*data-signup-consent="gnd-events-2027-01-v1-draft"/);
   }
 });
+
+// ---- the flyer
+const { makeFlyer } = require('../js/photo.js');
+
+test('U5 flyer: the whole picture at 1080 wide, never made bigger, saved again until it is under 700 KB', async () => {
+  const drawn = [], tried = [], camera = (w, h) => ({ decode: async () => ({ width: w, height: h }), canvas: () => ({
+    getContext: () => ({ fillRect() {}, drawImage: (...a) => drawn.push(a.slice(1)) }),
+    toBlob(done, type, quality) { tried.push(quality); done({ type, size: quality > 0.6 ? 900 * 1024 : 600 * 1024 }); },
+  }) });
+  const file = (size, type = 'image/png') => ({ size, type });
+  assert.equal((await makeFlyer(file(5e6), camera(4000, 5000))).size, 600 * 1024);
+  assert.deepEqual(tried, [0.85, 0.75, 0.65, 0.55]);
+  await makeFlyer(file(5e6), camera(400, 500));
+  await makeFlyer(file(5e6), camera(2160, 3840));
+  assert.deepEqual(drawn, [[0, 0, 1080, 1350], [0, 0, 400, 500], [0, 0, 1080, 1920]]);
+  for (const bad of [file(0), file(31 * 1024 * 1024), file(5e6, 'application/pdf')]) await assert.rejects(makeFlyer(bad, camera(400, 500)));
+  await assert.rejects(makeFlyer(file(5e6), { ...camera(1, 1), decode: async () => { throw new Error('decode'); } }));
+});
