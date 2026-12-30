@@ -645,3 +645,87 @@ revoke all on function public.cal_issue_plan(timestamptz), public.cal_issue_clai
 grant execute on function public.cal_issue_plan(timestamptz), public.cal_issue_claim(date, timestamptz), public.cal_issue_save(date, jsonb, timestamptz),
   public.cal_issue_note(date, uuid, jsonb, timestamptz), public.cal_issue_events(date, timestamptz),
   public.cal_issue_move(date, text, uuid, jsonb, timestamptz), public.cal_open(date, uuid) to service_role;
+
+-- ---------- the contact list ----------
+-- Puts one confirmed sign-up or approved organizer on the contact list and stamps it, in one step. Each is used once,
+-- so somebody Jerome removed doesn't come back. The label for invites comes only from wording that names them.
+create or replace function public.cal_contact_add(p_kind text, p_id uuid, p_now timestamptz default now()) returns boolean
+language plpgsql set search_path = '' as $$
+declare v_email text; v_name text; v_first text; v_tags text[]; v_id uuid;
+begin
+  if p_kind = 'signup' then select lower(email) into v_email from public.cap_signups where id = p_id;
+  else select lower(organizer_email) into v_email from public.cal_events where id = p_id; end if;
+  perform pg_advisory_xact_lock(hashtext('net_addr:' || v_email));                     -- same lock as leaving and coming back
+  if p_kind = 'signup' then
+    update public.cap_signups set contact_added_at = p_now
+      where id = p_id and site = 'gasnoir.digital' and doi_confirmed_at is not null and unsubscribed_at is null and contact_added_at is null
+      returning first_name, first_name, array['events-calendar'] || case when public.cal_names_invites(consent_version) then 'gasnoir-list-email' end
+      into v_name, v_first, v_tags;
+  else                                                            -- no first name: this one is often the name of a group
+    update public.cal_events set contact_added_at = p_now where id = p_id and status = 'approved' and contact_added_at is null
+      returning organizer_name, array['organizer'] into v_name, v_tags;
+  end if;
+  if not found then return false; end if;
+  v_tags := array_remove(v_tags, null);
+  v_id := (public.net_upsert_contact(jsonb_build_object('full_name', coalesce(v_name, left(v_email, 200)), 'first_name', v_first, 'email', v_email,
+             'tags', to_jsonb(v_tags), 'source', 'website'))->>'id')::uuid;
+  update public.net_contacts set used_form = true,                -- from now on only their own choices count
+    tags = case when 'gasnoir-list-email' = any(v_tags) then array_remove(tags, 'email-unconfirmed') else tags end where id = v_id;
+  return true;
+end $$;
+
+-- Everyone new since last time, one by one, so one bad row can't stop the rest.
+create or replace function public.cal_contacts_add(p_limit int, p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path = '' as $$
+declare x record; v_added int := 0; v_failed int := 0;
+begin
+  for x in
+    select 'signup' as kind, id, created_at from public.cap_signups
+      where site = 'gasnoir.digital' and doi_confirmed_at is not null and unsubscribed_at is null and contact_added_at is null
+    union all select 'event', id, created_at from public.cal_events where status = 'approved' and contact_added_at is null
+    order by created_at limit p_limit
+  loop
+    begin
+      if public.cal_contact_add(x.kind, x.id, p_now) then v_added := v_added + 1; end if;
+    exception when others then v_failed := v_failed + 1;
+    end;
+  end loop;
+  return jsonb_build_object('added', v_added, 'failed', v_failed);
+end $$;
+
+-- People who left on the contact list's side: marks their sign-ups here, with the time they left, and gives back the addresses
+-- to block in Brevo. Somebody who confirmed a newer sign-up since then isn't in it.
+create or replace function public.cal_mirror_optouts(p_now timestamptz default now()) returns setof text
+language plpgsql set search_path = '' as $$
+declare s record;
+begin
+  for s in select n.addr, n.at from public.net_suppressions n where n.channel = 'email' and n.reason = 'unsubscribed' and n.at <= p_now
+           and exists (select 1 from public.cap_signups c where c.site = 'gasnoir.digital' and lower(c.email) = n.addr and c.unsubscribed_at is null and c.created_at < n.at)
+  loop
+    update public.cap_signups set unsubscribed_at = s.at
+      where site = 'gasnoir.digital' and lower(email) = s.addr and unsubscribed_at is null and created_at < s.at;
+    if not exists (select 1 from public.cap_signups where site = 'gasnoir.digital' and lower(email) = s.addr and unsubscribed_at is null and doi_confirmed_at is not null) then
+      return next s.addr;
+    end if;
+  end loop;
+end $$;
+
+-- "Take me off your list": deletes the contact and stamps everything still waiting under that address, so nothing brings them back.
+-- Their never-again row stays.
+create or replace function public.net_remove_contact(p_email text) returns jsonb language plpgsql set search_path = '' as $$
+declare v_email text := lower(btrim(p_email)); v_contact int; v_signups int; v_events int;
+begin
+  perform pg_advisory_xact_lock(hashtext('net_addr:' || v_email));
+  delete from public.net_contacts where email = v_email;
+  get diagnostics v_contact = row_count;
+  update public.cap_signups set contact_added_at = now() where lower(email) = v_email and contact_added_at is null;
+  get diagnostics v_signups = row_count;
+  update public.cal_events set contact_added_at = now() where lower(organizer_email) = v_email and contact_added_at is null;
+  get diagnostics v_events = row_count;
+  return jsonb_build_object('contact', v_contact, 'signups', v_signups, 'events', v_events);
+end $$;
+
+revoke all on function public.cal_contact_add(text, uuid, timestamptz), public.cal_contacts_add(int, timestamptz), public.cal_mirror_optouts(timestamptz),
+  public.net_remove_contact(text) from public, anon, authenticated;
+grant execute on function public.cal_contact_add(text, uuid, timestamptz), public.cal_contacts_add(int, timestamptz), public.cal_mirror_optouts(timestamptz),
+  public.net_remove_contact(text) to service_role;

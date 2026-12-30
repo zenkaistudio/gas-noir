@@ -642,3 +642,108 @@ begin
   assert (select count(*) from cal_issue_events('2027-03-01', '2027-02-25 15:00+00')) = 1, 'F9: a cancelled event is out';
 end $$;
 rollback;
+
+-- ---------- the contact list ----------
+create function pg_temp.labels(addr text) returns text[] language sql as $$ select tags from public.net_contacts where email = addr $$;
+reset role;                                                       -- the network list's own question, so it's asked as the owner and not with the calendar's rights
+create function pg_temp.reach(addr text, variadic audience text[]) returns boolean language sql security definer set search_path = '' as $$
+  select public.net_eligible(c, 'email', audience) from public.net_contacts c where email = addr $$;
+set role service_role;
+
+begin;
+do $$
+declare jan timestamptz := '2027-01-12 15:00+00'; feb timestamptz := '2027-02-10 15:00+00'; v uuid; w uuid; c net_contacts;
+begin
+  update cal_state set submit_on = true;
+
+  -- F22: who gets on the list, once, and with which label
+  v := pg_temp.signup('sub@example.test', jan); perform pg_temp.press(v, jan);
+  update cap_signups set first_name = 'Ama' where id = v;
+  v := pg_temp.signup('guide@example.test', jan, 'free-guide', 'gnd-guide-2026-12-v1-draft'); perform pg_temp.press(v, jan);
+  v := pg_temp.signup('home@example.test', jan, 'home-lets-build', 'gnd-list-2026-12-v1-draft'); perform pg_temp.press(v, jan);
+  perform pg_temp.signup('never@example.test', jan);              -- never pressed the button
+  v := pg_temp.signup('left@example.test', jan); perform pg_temp.press(v, jan);
+  perform guide_unsubscribe('left@example.test', feb, feb);       -- unsubscribed
+  v := pg_temp.submit('{"email":"yes@example.test"}'); perform pg_temp.act(v, 'approve');
+  v := pg_temp.submit('{"email":"no@example.test"}'); perform pg_temp.act(v, 'decline_quiet');
+  v := pg_temp.submit('{"email":"wait@example.test"}');
+  v := pg_temp.submit('{"email":"left@example.test"}'); perform pg_temp.act(v, 'approve');
+  assert cal_contacts_add(100, feb) = '{"added":5,"failed":0}', 'five people';
+  assert cal_contacts_add(100, feb) = '{"added":0,"failed":0}', 'once each';
+  assert not exists (select 1 from cap_signups x, cal_contact_add('signup', x.id, feb) added where added), 'asked for one by one, still no: used, never confirmed, or left';
+  assert not exists (select 1 from cal_events x, cal_contact_add('event', x.id, feb) added where added), 'the same for events: used, waiting or declined';
+  assert (select array_agg(email order by email) from net_contacts)
+         = array['guide@example.test','home@example.test','left@example.test','sub@example.test','yes@example.test'], 'nobody else';
+  assert (select bool_and(used_form and source = 'website') from net_contacts), 'all marked as coming through a form';
+  assert pg_temp.labels('sub@example.test') = array['events-calendar','gasnoir-list-email'], 'the wording names invites';
+  assert pg_temp.labels('guide@example.test') = array['events-calendar'] and pg_temp.labels('home@example.test') = array['events-calendar'], 'news is not invites';
+  assert pg_temp.labels('yes@example.test') = array['organizer'] and pg_temp.labels('left@example.test') = array['organizer'], 'organizers';
+  assert pg_temp.reach('sub@example.test', 'all') and not pg_temp.reach('guide@example.test', 'all') and not pg_temp.reach('yes@example.test', 'all'), 'who "all" reaches';
+  assert pg_temp.reach('yes@example.test', 'organizer', 'all') = false and pg_temp.reach('left@example.test', 'organizer') = false, 'an organizer label is no permission';
+  select * into c from net_contacts where email = 'sub@example.test';
+  assert c.full_name = 'Ama' and c.first_name = 'Ama', 'their name';
+  select * into c from net_contacts where email = 'guide@example.test';
+  assert c.full_name = 'guide@example.test' and c.first_name is null, 'no name given';
+  assert (select first_name is null and full_name = 'Test Organizer' from net_contacts where email = 'yes@example.test'), 'an organizer gets no guessed first name';
+
+  -- F23, this side: the organizer joins the email list later, and an address they typed elsewhere counts now
+  perform net_upsert_contact('{"full_name":"x","email":"yes@example.test","tags":["email-unconfirmed"],"source":"rsvp"}');
+  v := pg_temp.signup('yes@example.test', feb, 'free-guide', 'gnd-guide-2026-12-v1-draft'); perform pg_temp.press(v, feb); perform cal_contacts_add(100, feb);
+  assert pg_temp.labels('yes@example.test') = array['email-unconfirmed','events-calendar','organizer'], 'the guide alone changes nothing about invites';
+  v := pg_temp.signup('yes@example.test', feb); perform pg_temp.press(v, feb); perform cal_contacts_add(100, feb);
+  assert pg_temp.labels('yes@example.test') = array['events-calendar','gasnoir-list-email','organizer'] and pg_temp.reach('yes@example.test', 'all'), 'now they get invites';
+
+  -- somebody Jerome added himself: once they use a form, their own choices win
+  perform net_upsert_contact('{"full_name":"A Friend","email":"friend@example.test","tags":["inner-circle"],"source":"vcard"}');
+  assert pg_temp.reach('friend@example.test', 'all'), 'his own import';
+  v := pg_temp.submit('{"email":"friend@example.test"}'); perform pg_temp.act(v, 'approve'); perform cal_contacts_add(100, feb);
+  assert not pg_temp.reach('friend@example.test', 'all') and pg_temp.reach('friend@example.test', 'inner-circle'), 'still reached as a friend';
+  assert (select full_name from net_contacts where email = 'friend@example.test') = 'A Friend', 'his name for them stays';
+
+  -- F26: removed on request, with another event still waiting under a differently typed address
+  v := pg_temp.submit('{"email":"friend@example.test"}'); perform pg_temp.act(v, 'approve');
+  w := pg_temp.signup('friend@example.test', feb);
+  assert net_remove_contact(' Friend@Example.test') = '{"contact":1,"signups":1,"events":1}', 'removed';
+  assert pg_temp.press(w, feb) = 'confirmed', 'even if they press an old button';
+  assert cal_contacts_add(100, feb) = '{"added":0,"failed":0}' and pg_temp.labels('friend@example.test') is null, 'stays gone';
+
+  -- one bad row can't stop the rest
+  v := pg_temp.submit('{"email":"bad@example.test"}'); perform pg_temp.act(v, 'approve');
+  update cal_events set organizer_name = null, organizer_email = null where id = v;
+  v := pg_temp.signup('good@example.test', feb); perform pg_temp.press(v, feb);
+  assert cal_contacts_add(100, feb) = '{"added":1,"failed":1}', 'the good one is in';
+end $$;
+rollback;
+
+begin;
+do $$
+declare
+  jan timestamptz := '2027-01-12 15:00+00'; feb timestamptz := '2027-02-10 15:00+00'; mar timestamptz := '2027-03-01 15:00+00'; mid timestamptz := '2027-03-15 15:00+00';
+  a uuid; b uuid; x text := 'f25@example.test';
+begin
+  -- F25: leave in February on the calendar's side, confirm in March, leave again two weeks later on the list's side
+  a := pg_temp.signup(x, jan); perform pg_temp.press(a, jan); perform cal_contacts_add(100, jan);
+  assert pg_temp.reach(x, 'all'), 'in';
+  assert guide_unsubscribe(x, feb, feb) = '{"newer":false}', 'out';
+  assert not pg_temp.reach(x, 'all') and pg_temp.labels(x) = array['events-calendar'], 'out on the list too, label gone';
+  assert not exists (select 1 from cal_mirror_optouts(feb)), 'nothing to copy back';
+  b := pg_temp.signup(x, mar);
+  assert pg_temp.press(b, mar) = 'confirmed', 'back';
+  perform cal_contacts_add(100, mar);
+  assert pg_temp.reach(x, 'all') and pg_temp.labels(x) = array['events-calendar','gasnoir-list-email'], 'in again, on both sides';
+  assert not exists (select 1 from cal_mirror_optouts(mar)), 'February is forgotten';
+  perform net_suppress('email', x, 'unsubscribed', 'link in an email from the list', mid);
+  assert (select array_agg(m) from cal_mirror_optouts(mid + interval '15 minutes') m) = array[x], 'the next run gives the address to block';
+  assert (select unsubscribed_at from cap_signups where id = b) = mid and (select unsubscribed_at from cap_signups where id = a) = feb, 'each with its own time';
+  assert not exists (select 1 from cal_mirror_optouts(mid + interval '30 minutes')), 'once';
+  assert pg_temp.press(b, mid + interval '1 day') = 'old', 'the March link is old now';
+
+  -- an opt-out we hear about late, after they already came back: the old sign-up is marked, the address isn't given
+  x := 'late@example.test';
+  a := pg_temp.signup(x, jan); perform pg_temp.press(a, jan);
+  b := pg_temp.signup(x, mar); perform pg_temp.press(b, mar);
+  perform net_suppress('email', x, 'unsubscribed', 'heard late', feb);
+  assert not exists (select 1 from cal_mirror_optouts(mid)), 'they came back, so no block';
+  assert (select unsubscribed_at from cap_signups where id = a) = feb and (select unsubscribed_at from cap_signups where id = b) is null, 'only the old one';
+end $$;
+rollback;
