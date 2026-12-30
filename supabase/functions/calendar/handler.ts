@@ -1,14 +1,17 @@
 // calendar: the events calendar's own function:
 //   /submit   an organizer sends in an event                         from the submit page
+//   /review   what a review link opens                               from the review page
+//   /decide   approve, decline, edit, cancel, take down, send again   from the review page
 //   /tick     everything timed                                       from the database's scheduler, every 15 minutes, with GUIDE_SECRET
 //   /health   is it up                                               from the uptime monitor
 import { database, type Env, type Row } from '../_shared/guide.ts';
 import { SITE_CONFIG } from '../capture/handler.ts';
 import type { Answer, Call } from './outbox.ts';
+import { decide, review } from './review.ts';
 import { isOpen, submit } from './submit.ts';
 import { tick } from './tick.ts';
 
-const PAGES: Record<string, (c: Call, b: Row) => Promise<Answer>> = { submit };
+const PAGES: Record<string, (c: Call, b: Row) => Promise<Answer>> = { submit, review, decide };
 const NEEDS = ['SUPABASE_URL', 'TURNSTILE_SECRET', 'BREVO_API_KEY', 'BREVO_SENDER', 'CAL_LINK_SECRET'];
 const MAX_BODY = 1_100_000;                                              // a 700 KB flyer as text, and the form
 
