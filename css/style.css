@@ -719,13 +719,13 @@ nav.scrolled {
   transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
 }
 
-.nav-hamburger.open span:nth-child(1) {
+.nav-hamburger[aria-expanded="true"] span:nth-child(1) {
   transform: translateY(6px) rotate(45deg);
 }
-.nav-hamburger.open span:nth-child(2) {
+.nav-hamburger[aria-expanded="true"] span:nth-child(2) {
   opacity: 0;
 }
-.nav-hamburger.open span:nth-child(3) {
+.nav-hamburger[aria-expanded="true"] span:nth-child(3) {
   transform: translateY(-6px) rotate(-45deg);
 }
 
@@ -733,7 +733,7 @@ nav.scrolled {
 .mobile-nav {
   position: fixed;
   inset: 0;
-  z-index: 550;
+  z-index: 490;                /* under the bar, or it covers the button that closes it */
   background: rgba(28, 28, 31, 0.98);
   display: flex;
   flex-direction: column;
@@ -741,12 +741,14 @@ nav.scrolled {
   justify-content: center;
   gap: 3rem;
   opacity: 0;
+  visibility: hidden;          /* closed: the Tab key skips it */
   pointer-events: none;
-  transition: opacity 0.4s ease;
+  transition: opacity 0.4s ease, visibility 0.4s;
 }
 
 .mobile-nav.open {
   opacity: 1;
+  visibility: visible;
   pointer-events: all;
 }
 
@@ -803,6 +805,15 @@ nav.scrolled {
 }
 
 .mobile-nav-cta:hover { background: var(--light); }
+
+/* Phone held sideways: links in rows below the bar, so all of them fit */
+@media (max-height: 480px) {
+  .mobile-nav { padding: 6rem 1.5rem 0; gap: 1.5rem; }
+  .mobile-nav-links { flex-flow: row wrap; justify-content: center; gap: 0.75rem 2rem; }
+  .mobile-nav-links a { font-size: 1.5rem; }
+}
+/* Turned sideways while the menu is open: the button that closes it stays, however wide the screen gets */
+.nav-hamburger[aria-expanded="true"] { display: flex; }
 
 /* ─── MARQUEE ─── */
 .marquee-section {
