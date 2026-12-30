@@ -112,7 +112,7 @@ Deno.test('B1: submit, approve, see it live, and the organizer hears once', asyn
   assertEquals([to(s, INBOX), to(s, ORG)], [['New event: Black Makers Brunch'], []]);
   const [mail] = s.brevo.emails, [flyer] = pictures(s, 'cal-pending');
   assert(mail.htmlContent.includes('https://tickets.example/brunch') && mail.htmlContent.includes('/object/sign/cal-pending/' + flyer));
-  assertEquals([mail.replyTo.email, pictures(s, 'cal-flyers')], [INBOX, []]);
+  assertEquals([mail.replyTo.email, pictures(s, 'cal-flyers')], ['hello@gasnoir.digital', []]);
 
   const before = await s.sql('select * from cal_events'), seen = await look(s), e = seen.body.event;       // B3: opening it changes nothing
   assertEquals([await s.sql('select * from cal_events'), e.status, e.organizer_email, e.moves], [before, 'pending', ORG, ['approve', 'decline', 'decline_quiet', 'edit']]);

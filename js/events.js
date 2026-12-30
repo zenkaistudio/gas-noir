@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
   const C = root.GNDEvents || require('./events-core.js'), { el } = C;
-  const INBOX = 'jerome.gasnoirdigital@gmail.com';
+  const INBOX = 'hello@gasnoir.digital';
 
   /* This month and the next, and the event from a share link wherever it is. It starts a day early: on the 1st, last night's events can still be on. */
   function ask(now, slug) {

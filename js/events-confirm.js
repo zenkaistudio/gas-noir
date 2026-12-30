@@ -23,8 +23,8 @@
       confirmed: { title: 'You\u2019re in.', text: `Your first events email comes around ${day}.` },
       already: { title: 'You\u2019re already in.', text: `Nothing else to do. Your next events email comes around ${day}.` },
       old: { title: 'This link is old.', text: 'You unsubscribed after we sent it, so we left things as they are.', link: ['/events/', 'Sign up again'] },
-      blocked: { title: 'We can\u2019t send to this address.', text: 'An email we sent there came back, or was marked as spam. If you still want our events, email us and we\u2019ll sort it out.', link: ['mailto:jerome.gasnoirdigital@gmail.com?subject=Events%20email', 'Email us'] },
-      unknown: { title: 'This link doesn\u2019t work.', text: 'Part of it may be missing. Try the button in your email again.', link: ['mailto:jerome.gasnoirdigital@gmail.com?subject=Confirm%20link', 'Or email us'] },
+      blocked: { title: 'We can\u2019t send to this address.', text: 'An email we sent there came back, or was marked as spam. If you still want our events, email us and we\u2019ll sort it out.', link: ['mailto:hello@gasnoir.digital?subject=Events%20email', 'Email us'] },
+      unknown: { title: 'This link doesn\u2019t work.', text: 'Part of it may be missing. Try the button in your email again.', link: ['mailto:hello@gasnoir.digital?subject=Confirm%20link', 'Or email us'] },
     }[state];
   }
 

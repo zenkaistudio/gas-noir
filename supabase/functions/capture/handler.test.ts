@@ -190,7 +190,8 @@ Deno.test('guide: one sign-up, sent twice, sends one email and one alert, and gi
   const [row] = w.rows, [mail] = w.emails, [alert] = w.alerts;
   assertEquals([row.guide_status, row.guide_message_id, row.src, row.consent_text], ['sent', '<m1>', 'ig-bio', CONSENT['test-guide']]);
   assertEquals([alert.id, alert.kind, alert.referrer], [row.client_id, 'optin', 'src=ig-bio']);
-  assertEquals([mail.subject, mail.to[0].email, mail.replyTo.email], ["Your guide: Where's the money?", 'ada@example.com', 'jerome.gasnoirdigital@gmail.com']);
+  assertEquals([mail.subject, mail.to[0].email, mail.replyTo.email], ["Your guide: Where's the money?", 'ada@example.com', 'hello@gasnoir.digital']);
+  assertEquals(JSON.stringify(mail).includes('jerome.gasnoirdigital@gmail.com'), false);                      // replies and the footer go to hello@
   assertEquals(mail.htmlContent.includes('https://gasnoir.digital/free/?t=' + row.guide_token), true);
   // Brevo swaps every button address for its own tracking address. This one is plain text, so it still works when theirs is down.
   assertEquals(mail.htmlContent.includes('Use this link: https://gasnoir.digital/free/?t=' + row.guide_token + '</p>'), true);

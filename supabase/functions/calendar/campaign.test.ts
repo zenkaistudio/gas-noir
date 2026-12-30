@@ -14,7 +14,7 @@ Deno.test('campaign: a draft is made for one list, refreshed, and sent once', as
   await updateCampaign(c, id, { ...MAIL, subject: 'February in Toronto: 9 community events' });
   const [made] = s.brevo.campaigns as unknown as Record<string, unknown>[];
   assertEquals([made.name, made.subject, made.sender, made.replyTo, made.recipients],
-    [NAME, 'February in Toronto: 9 community events', { name: 'Gas Noir Digital', email: 'guide@example.test' }, 'jerome.gasnoirdigital@gmail.com', { listIds: [8] }]);
+    [NAME, 'February in Toronto: 9 community events', { name: 'Gas Noir Digital', email: 'guide@example.test' }, 'hello@gasnoir.digital', { listIds: [8] }]);
   await sendNow(c, id);
   assertEquals(await getCampaign(c, id), { id, status: 'queued' });
   assertEquals((await assertRejects(() => sendNow(c, id), Refused)).status, 400);

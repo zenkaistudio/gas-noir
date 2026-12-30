@@ -1,5 +1,5 @@
 // Brevo's side of the monthly email. Each call gives what Brevo said. `Refused` means it said no, any other error means no answer came.
-import { brevo, INBOX, type Row } from '../_shared/guide.ts';
+import { brevo, REPLY_TO, type Row } from '../_shared/guide.ts';
 import type { Call } from './outbox.ts';
 
 export class Refused extends Error {
@@ -46,7 +46,7 @@ export async function newestTest(c: Call, list: number): Promise<{ name: string;
 }
 
 const content = (c: Call, mail: Mail) =>
-  ({ subject: mail.subject, htmlContent: mail.html, sender: { name: 'Gas Noir Digital', email: c.env.get('BREVO_SENDER') }, replyTo: INBOX });
+  ({ subject: mail.subject, htmlContent: mail.html, sender: { name: 'Gas Noir Digital', email: c.env.get('BREVO_SENDER') }, replyTo: REPLY_TO });
 /* A draft. Nothing goes out until sendNow. */
 export const createCampaign = async (c: Call, name: string, list: number, mail: Mail): Promise<number> =>
   (await ask(c, '/emailCampaigns', 'POST', { name, recipients: { listIds: [list] }, ...content(c, mail) })).id;

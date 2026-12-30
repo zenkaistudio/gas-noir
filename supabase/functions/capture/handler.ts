@@ -47,7 +47,7 @@ export const CONSENT: Record<string, string> = {
     'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
   'gnd-events-2027-01-v1-draft':
     'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. ' +
-    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',
   // GNA: word for word the visible consent line in "businesses/gas-noir-apparel/gas-noir-apparel website assets /"
   // index.html + about.html (#signup-consent-text). Fill {{GNA_MAILING_ADDRESS}} in both places together.
   'gna-list-2026-12-v1-draft':

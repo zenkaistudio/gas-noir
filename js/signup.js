@@ -37,7 +37,7 @@
     mailingAddress: '3 Summerland Terrace, Etobicoke, ON M9A 0B4',     // CASL mailing address
     site: 'gasnoir.digital',
     consentVersion: 'gnd-list-2026-12-v1-draft',   // server copy: CONSENT in supabase/functions/capture/handler.ts
-    email: 'jerome.gasnoirdigital@gmail.com',
+    email: 'hello@gasnoir.digital',               // forwards to Jerome's Gmail
     privacyUrl: 'https://gasnoir.digital/privacy-policy',
     // Where Jerome's alert looks, for when our own service is down. Public key, same as js/pages.js.
     leads: { url: 'https://zvwriojpfjbcyszovggk.supabase.co', key: 'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC', table: 'gnd_site_requests' }
@@ -50,10 +50,13 @@
     'gnd-guide-2026-12-v1-draft': 'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ',
     'gnd-events-2027-01-v1-draft': 'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. '
   };
+  /* What somebody said yes to never changes, so the December wordings keep the address they had. */
+  var DECEMBER_EMAIL = 'jerome.gasnoirdigital@gmail.com';
   function consentText(cfg, version) {
     cfg = cfg || CONFIG;
-    return CONSENT[version || CONFIG.consentVersion] +
-      'Gas Noir Digital, ' + cfg.mailingAddress + ', ' + cfg.email + '. Privacy policy: ' + cfg.privacyUrl;
+    version = version || CONFIG.consentVersion;
+    return CONSENT[version] +
+      'Gas Noir Digital, ' + cfg.mailingAddress + ', ' + (version.indexOf('2026-12') > 0 ? DECEMBER_EMAIL : cfg.email) + '. Privacy policy: ' + cfg.privacyUrl;
   }
 
   var QUEUE_KEY = 'gnd_signup_queue_v1';

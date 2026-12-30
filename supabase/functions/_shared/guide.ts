@@ -10,7 +10,8 @@ export type Row = Record<string, any>;
 export type Database = (path: string, method?: string, body?: unknown, prefer?: string) => Promise<Row[]>;
 
 export const SITE = 'https://gasnoir.digital';
-export const INBOX = 'jerome.gasnoirdigital@gmail.com';
+export const INBOX = 'jerome.gasnoirdigital@gmail.com';                  // Jerome's own alerts
+export const REPLY_TO = 'hello@gasnoir.digital';                         // what everybody else sees. It forwards to the same inbox
 export const MAILING_ADDRESS = '3 Summerland Terrace, Etobicoke, ON M9A 0B4';   // same address as CONSENT in capture/handler.ts
 const PDF = '/storage/v1/object/sign/guides/wheres-the-money.pdf';
 const DAY = 24 * 3600;
@@ -79,7 +80,7 @@ function letter(r: Row): { subject: string; html: string } {
 <p><a href="${link}" style="display:inline-block;background:#28282B;color:#FAF9F6;padding:14px 24px;text-decoration:none;font-weight:700">${button}</a></p>
 <p style="font-size:13px;color:#555;word-break:break-all">Button not working? Use this link: ${link}</p>
 <p>${after}</p>
-<p style="font-size:13px;color:#555">Gas Noir Digital, ${MAILING_ADDRESS}<br><a href="mailto:${INBOX}?subject=Unsubscribe" style="color:#555">Unsubscribe</a></p>
+<p style="font-size:13px;color:#555">Gas Noir Digital, ${MAILING_ADDRESS}<br><a href="mailto:${REPLY_TO}?subject=Unsubscribe" style="color:#555">Unsubscribe</a></p>
 </div>` };
 }
 
@@ -98,7 +99,7 @@ export async function sendOne(env: Env, doFetch: Fetch, mail: { to: string; subj
   try {
     res = await brevo(env, doFetch, '/smtp/email', {
       sender: { name: 'Gas Noir Digital', email: env.get('BREVO_SENDER') },
-      replyTo: { email: INBOX, name: 'Jerome, Gas Noir Digital' },
+      replyTo: { email: REPLY_TO, name: 'Jerome, Gas Noir Digital' },
       to: [{ email: mail.to }],
       subject: mail.subject,
       htmlContent: mail.html,
@@ -113,7 +114,7 @@ export async function sendOne(env: Env, doFetch: Fetch, mail: { to: string; subj
 
 /* Sends a claimed email and records what happened. Anything unsent is picked up by /guide/retry. */
 export async function sendEmail(db: Database, env: Env, doFetch: Fetch, row: Row) {
-  const said = await sendOne(env, doFetch, { ...letter(row), to: row.email, key: row.guide_send_key, headers: { 'List-Unsubscribe': `<mailto:${INBOX}?subject=Unsubscribe>` } });
+  const said = await sendOne(env, doFetch, { ...letter(row), to: row.email, key: row.guide_send_key, headers: { 'List-Unsubscribe': `<mailto:${REPLY_TO}?subject=Unsubscribe>` } });
   if (said) await db('/rest/v1/rpc/guide_done', 'POST',
     { p_id: row.id, p_send_key: row.guide_send_key, p_outcome: said.outcome, p_message_id: said.messageId });
 }

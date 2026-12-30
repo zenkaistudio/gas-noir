@@ -778,7 +778,8 @@ language sql stable set search_path = '' as $$
   where e.status in ('declined','removed','expired') and e.decided_at <= p_now - interval '90 days' $$;
 
 -- Deletes those events, once their files are gone, with their help request. Twelve months after any other event, clears the
--- organizer's name and email and deletes the help request that copied them. The contact list isn't touched.
+-- organizer's name and email and deletes the help request that copied them. The contact list's people aren't touched, only
+-- Brevo's reports on emails that aren't a blast: they hold addresses, and nothing else clears them out between blasts.
 create or replace function public.cal_cleanup(p_gone uuid[], p_now timestamptz default now()) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_events uuid[]; v_scrubbed uuid[]; v_helps int;
@@ -790,8 +791,12 @@ begin
     select coalesce(array_agg(id), '{}') into v_scrubbed from x;
   delete from public.gnd_site_requests where id in (select md5('cal-help:' || x)::uuid from unnest(v_events || v_scrubbed) x);
   get diagnostics v_helps = row_count;
+  perform public.net_purge_pending();
   return jsonb_build_object('events', cardinality(v_events), 'scrubbed', cardinality(v_scrubbed), 'helps', v_helps);
 end $$;
+-- What net_purge_pending needs. The webhook that fills that table writes to it as the same role.
+grant select, insert, delete on public.net_pending_events to service_role;
+grant select on public.net_sends to service_role;
 
 revoke all on function public.cal_tick_begin(timestamptz), public.cal_expire(timestamptz), public.cal_flyers_due(int), public.cal_flyer_done(uuid, text, text[]),
   public.cal_cleanup_due(timestamptz), public.cal_cleanup(uuid[], timestamptz) from public, anon, authenticated;

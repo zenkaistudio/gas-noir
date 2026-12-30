@@ -828,6 +828,11 @@ begin
 
   assert cal_cleanup('{}', year1 - interval '1 second') = '{"events":0,"scrubbed":0,"helps":0}', 'not before 12 months';
   assert cal_cleanup('{}', year1) = '{"events":0,"scrubbed":1,"helps":1}', '12 months after the event';
+  -- Brevo tells the contact list's webhook about our emails too, with the address in it. Nothing else clears those out between blasts.
+  insert into net_pending_events (provider, key, payload, at) values
+    ('brevo', '<old>', '{"event":"delivered","email":"reader@example.test"}', now() - interval '8 days'), ('brevo', '<new>', '{"event":"delivered","email":"reader@example.test"}', now());
+  perform cal_cleanup('{}');
+  assert (select array_agg(key) from net_pending_events) = array['<new>'], 'email reports go after 7 days';
   select * into e from cal_events where id = kept;
   assert e.organizer_name is null and e.organizer_email is null and e.title = 'Black Makers Brunch' and e.status = 'approved', 'the event stays, the person goes';
   assert (select organizer_email from cal_events where id = back) = 'back@example.test', 'the later one waits its turn';

@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
   const C = root.GNDEvents || require('./events-core.js'), { el } = C;
-  const INBOX = 'jerome.gasnoirdigital@gmail.com', PERMISSION = 'cal-permission-2027-01-v1-draft';
+  const INBOX = 'hello@gasnoir.digital', PERMISSION = 'cal-permission-2027-01-v1-draft';
 
   function missing(f) {
     const bad = {};

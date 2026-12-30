@@ -182,7 +182,7 @@ test('section 4: the permission an organizer reads is word for word the one we s
 
 test('B5 submit: the email link holds everything they typed', () => {
   const body = decodeURIComponent(S.mailLink({ title: 'First Cut & more', date: '2027-02-25', start: '19:00', end: '', venue: 'Room 2', area: 'Parkdale', views: ['creative', 'culture'], price: 'from', amount: '10', blurb: 'Six films.', age: '19+', ticket_url: '', handle: '@first', name: 'Ada', email: 'ada@example.test', help: ['promo'] }));
-  for (const want of ['mailto:jerome.gasnoirdigital@gmail.com', 'First Cut & more', '2027-02-25', '19:00', 'Room 2', 'Parkdale', 'Creatives + business owners, Black + Caribbean Toronto', 'From $10', 'Six films.', '19+', '@first', 'ada@example.test', 'promo']) assert.ok(body.includes(want), want);
+  for (const want of ['mailto:hello@gasnoir.digital', 'First Cut & more', '2027-02-25', '19:00', 'Room 2', 'Parkdale', 'Creatives + business owners, Black + Caribbean Toronto', 'From $10', 'Six films.', '19+', '@first', 'ada@example.test', 'promo']) assert.ok(body.includes(want), want);
 });
 
 // ---- the review page

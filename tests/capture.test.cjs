@@ -242,7 +242,8 @@ test('no page promises the old playbook, and every email fallback goes to hello@
   // so the public pages show it and never the raw Gmail address. The guide consent wording
   // (js/signup.js + the capture function) keeps its own versioned copy and is not checked here.
   for (const p of ['js/pages.js', 'js/main.js', 'book.html', 'contact.html', 'free/index.html', 'index.html',
-                   'shoot/index.html', 'shoot/shoot.js', 'creators/form-config.js', 'creators/privacy.html']) {
+                   'shoot/index.html', 'shoot/shoot.js', 'creators/form-config.js', 'creators/privacy.html',
+                   'events/index.html', 'events/submit/index.html', 'events/confirm/index.html', 'js/events.js', 'js/events-submit.js', 'js/events-confirm.js']) {
     assert.match(site(p), /hello@gasnoir\.digital/, p);
     assert.doesNotMatch(site(p), /gasnoirdigital@gmail\.com/, p);
   }

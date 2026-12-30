@@ -239,7 +239,8 @@ test('browser consent wording equals the server copy, for every wording', () => 
   assert.deepEqual(Object.keys(S.CONSENT), ts.match(/^  'gnd-[a-z0-9-]+(?=':$)/gm).map(k => k.slice(3)));
   for (const version of Object.keys(S.CONSENT)) {
     assert.equal(copy(version), S.consentText(S.CONFIG, version));
-    assert.match(copy(version), /jerome\.gasnoirdigital@gmail\.com/);
+    // The December wordings are what people agreed to, so they keep the address they had. New ones name hello@.
+    assert.ok(copy(version).includes(version.includes('2026-12') ? 'jerome.gasnoirdigital@gmail.com' : 'hello@gasnoir.digital'), version);
   }
   assert.match(copy('gnd-guide-2026-12-v1-draft'), /the guide, two follow-ups and news/);
   assert.equal(S.consentText(S.CONFIG), copy(S.CONFIG.consentVersion));
