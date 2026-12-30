@@ -165,3 +165,17 @@ export async function stopFollowUps(db: Database, env: Env, doFetch: Fetch, emai
   await db('/rest/v1/cap_signups?' + new URLSearchParams({ email: 'eq.' + email, sync_status: 'eq.synced', unsubscribed_at: 'not.is.null' }),
     'PATCH', { sync_status: 'held' });
 }
+
+/* People who left on the contact list's side, not through Brevo: marks their sign-ups with the time they left, then blocks them in Brevo.
+   Whoever Brevo can't take now stays 'synced', so the next run gets them, and so does /guide/retry. */
+export async function stopLeavers(db: Database, env: Env, doFetch: Fetch) {
+  await db('/rest/v1/rpc/cal_mirror_optouts', 'POST', {});
+  const leaving = await db('/rest/v1/cap_signups?sync_status=eq.synced&unsubscribed_at=not.is.null&order=created_at&limit=25');
+  await all(leaving.map((r) => stopFollowUps(db, env, doFetch, r.email, r.unsubscribed_at)));
+}
+
+/* Every one gets its turn, whatever happens to the others. Then the first problem counts. */
+export async function all(work: Promise<unknown>[]) {
+  const bad = (await Promise.allSettled(work)).find((w) => w.status === 'rejected');
+  if (bad) throw bad.reason;
+}
