@@ -12,8 +12,8 @@ test('F16 confirm page: each kind of link gets its own words, and nobody who lef
   const now = Date.parse('2027-01-31T17:00:00Z');
   const said = ['confirmed', 'already', 'old', 'blocked', 'unknown'].map((s) => C.words(s, now));
   assert.equal(new Set(said.map((w) => w.title)).size, 5);
-  assert.match(said[0].text, /first events email comes Thursday, February 25/);
-  assert.match(said[1].text, /next events email comes Thursday, February 25/);
+  assert.match(said[0].text, /first events email comes around Thursday, February 25/);
+  assert.match(said[1].text, /next events email comes around Thursday, February 25/);
   for (const w of said.slice(2)) assert.doesNotMatch(w.title + w.text, /you.re (already )?in/i);
   assert.match(said[3].link[0], /^mailto:/);                           // signing up again wouldn't help them
 });
@@ -252,4 +252,19 @@ test('review page: kept out of search, the sitemap, the menu and visitor counts,
   assert.doesNotMatch(read('sitemap.xml'), /events\/review/);
   assert.doesNotMatch(html, /cloudflareinsights/);
   assert.match(html, /<iframe[^>]* sandbox=""/);
+});
+
+// ---- the rest of the site
+test('sitemap: the calendar and the submit page are in it, once', () => {
+  for (const page of ['events/', 'events/submit/']) assert.equal(read('sitemap.xml').split(`<loc>https://gasnoir.digital/${page}</loc>`).length - 1, 1, page);
+});
+
+test('section 9: the privacy page says what we keep from an organizer, and for how long', () => {
+  const text = read('privacy-policy.html').replace(/<[^>]+>/g, '');
+  for (const want of ['Last updated: January 2027', 'Submit an event to our calendar', 'after 90 days', 'from any help you asked for, 12 months later', 'stay on our contact list until you ask us to take them off', 'nothing about who']) assert.ok(text.includes(want), want);
+});
+
+test('share picture: its source is in the repo, and the security rules let flyers load', () => {
+  assert.match(read('assets/events/og-events.svg'), /viewBox="0 0 1200 630"/);
+  assert.match(read('_headers'), /img-src [^;]*https:\/\/zvwriojpfjbcyszovggk\.supabase\.co/);
 });
