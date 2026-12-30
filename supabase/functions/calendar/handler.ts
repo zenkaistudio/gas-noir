@@ -1,0 +1,40 @@
+// calendar: the events calendar's own function:
+//   /submit   an organizer sends in an event                         from the submit page
+import { database, type Env, type Row } from '../_shared/guide.ts';
+import { SITE_CONFIG } from '../capture/handler.ts';
+import type { Answer, Call } from './outbox.ts';
+import { isOpen, submit } from './submit.ts';
+
+const PAGES: Record<string, (c: Call, b: Row) => Promise<Answer>> = { submit };
+const NEEDS = ['SUPABASE_URL', 'TURNSTILE_SECRET', 'BREVO_API_KEY', 'BREVO_SENDER', 'CAL_LINK_SECRET'];
+const MAX_BODY = 1_100_000;                                              // a 700 KB flyer as text, and the form
+
+export async function handle(req: Request, env: Env, doFetch: typeof fetch, later: (p: Promise<unknown>) => void, now: () => number = Date.now): Promise<Response> {
+  const route = new URL(req.url).pathname.split('/').pop()!;
+  const db = database(env, doFetch);
+  const c: Call = { env, fetch: doFetch, now, later, db, rpc: (name, args = {}) => db('/rest/v1/rpc/' + name, 'POST', args) };
+
+  if (!Object.hasOwn(PAGES, route)) return new Response(null, { status: 404 });
+
+  const origin = req.headers.get('Origin') ?? '', ours = SITE_CONFIG['gasnoir.digital'].origins.includes(origin);
+  const headers: Record<string, string> = { 'Cache-Control': 'no-store', Vary: 'Origin', ...(ours ? {
+    'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type',
+  } : {}) };
+  const answer = (status: number, body: Row) => Response.json(body, { status, headers });
+  if (req.method === 'OPTIONS') return new Response(null, { status: ours ? 204 : 403, headers });
+  if (req.method !== 'POST') return answer(405, { error: 'method' });
+  try {
+    if (NEEDS.some((name) => !env.get(name))) return answer(503, { error: 'not-configured' });
+    if (route === 'submit' && !await isOpen(c)) return answer(409, { error: 'closed' });
+    if (!ours) return answer(403, { error: 'origin' });
+    if (Number(req.headers.get('Content-Length')) > MAX_BODY) return answer(413, { error: 'too_large' });
+    const raw = await req.text();
+    if (raw.length > MAX_BODY) return answer(413, { error: 'too_large' });
+    const b = (() => { try { return JSON.parse(raw); } catch { return null; } })();
+    if (!b || typeof b !== 'object') return answer(400, { error: 'json' });
+    return answer(...await PAGES[route](c, b));
+  } catch (e) {
+    console.error(route, (e as Error).message);                          // a status only: no names or addresses in logs
+    return answer(500, { error: 'server' });
+  }
+}
