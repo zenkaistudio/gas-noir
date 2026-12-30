@@ -31,3 +31,22 @@ begin
   assert (select public from storage.buckets where id = 'cal-flyers'), 'approved flyers are public';
 end $$;
 rollback;
+
+-- ---------- U3, the SQL side: dates ----------
+create temp table dates as select (month || '-01')::date as month, closes, preview, send, skip
+  from jsonb_to_recordset(:'dates'::jsonb) as x(month text, closes date, preview timestamptz, send timestamptz, skip timestamptz);
+
+begin;
+do $$
+declare d record;
+begin
+  assert (select count(*) from dates) = 24, 'two years of dates';
+  for d in select * from dates loop
+    assert (d.closes, d.preview, d.send, d.skip) = (select x.closes, x.preview, x.send, x.skip from cal_month_dates(d.month) x), 'dates for ' || d.month;
+    assert cal_month_now(d.preview) = d.month, 'busy with it from the preview, ' || d.month;
+    assert cal_month_now(d.preview - interval '1 second') = d.month - interval '1 month', 'and not a second before, ' || d.month;
+    assert cal_month_now(d.skip) = d.month, 'still, on the 8th, ' || d.month;
+  end loop;
+  assert cal_day('2027-02-01 04:59+00') = '2027-01-31' and cal_day('2027-02-01 05:00+00') = '2027-02-01', 'days turn at midnight in Toronto';
+end $$;
+rollback;

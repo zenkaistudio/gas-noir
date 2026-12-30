@@ -15,7 +15,7 @@ q < supabase/migrations/20261218120000_cap_signups.sql
 for f in "$net"/net_00[1-6]_*.sql; do q < "$f"; done
 q < supabase/migrations/20270102090000_calendar.sql
 q < supabase/migrations/20270102090000_calendar.sql   # twice: running it again must be harmless
-q < tests/db/calendar.test.sql   # first: it leaves nothing behind
+q -v dates="$(cat tests/fixtures/event-dates.json)" < tests/db/calendar.test.sql   # first: it leaves nothing behind
 echo "calendar database rules: all passed"
 q < tests/db/guide.test.sql
 

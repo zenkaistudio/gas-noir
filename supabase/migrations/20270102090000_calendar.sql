@@ -124,3 +124,29 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
   ('cal-pending', 'cal-pending', false, 716800, array['image/jpeg']),
   ('cal-flyers', 'cal-flyers', true, 716800, array['image/jpeg'])
 on conflict (id) do nothing;
+
+-- ---------- dates ----------
+-- The database runs on world time. Everything about days is worked out in Toronto time here.
+create or replace function public.cal_day(p_now timestamptz) returns date language sql stable set search_path = '' as $$
+  select (p_now at time zone 'America/Toronto')::date $$;
+
+-- The monthly email covers month M and goes out on the last Thursday before M starts. Checked against tests/fixtures/event-dates.json.
+create or replace function public.cal_month_dates(p_month date, out closes date, out preview timestamptz, out send timestamptz, out skip timestamptz)
+language sql stable set search_path = '' as $$
+  select thu - 3, (thu - 2 + time '10:00') at time zone 'America/Toronto', (thu + time '10:00') at time zone 'America/Toronto',
+         (p_month + 7)::timestamp at time zone 'America/Toronto'
+  from (select last - (extract(isodow from last)::int + 3) % 7 as thu from (select p_month - 1 as last) a) b $$;
+
+-- The month whose email we're busy with: next month once its preview time has come, this month until then.
+create or replace function public.cal_month_now(p_now timestamptz) returns date language sql stable set search_path = '' as $$
+  select case when p_now >= (public.cal_month_dates(next)).preview then next else this end
+  from (select m::date as this, (m + interval '1 month')::date as next from date_trunc('month', public.cal_day(p_now)::timestamp) m) t $$;
+
+-- An event is over at its end time, or 4 hours after it starts.
+create or replace function public.cal_over_at(e public.cal_events) returns timestamptz language sql stable set search_path = '' as $$
+  select coalesce(e.ends_at, e.starts_at + interval '4 hours') $$;
+
+revoke all on function public.cal_day(timestamptz), public.cal_month_dates(date), public.cal_month_now(timestamptz), public.cal_over_at(public.cal_events)
+  from public, anon, authenticated;
+grant execute on function public.cal_day(timestamptz), public.cal_month_dates(date), public.cal_month_now(timestamptz), public.cal_over_at(public.cal_events)
+  to service_role;
