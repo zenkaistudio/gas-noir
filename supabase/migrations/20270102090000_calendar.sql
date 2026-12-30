@@ -345,6 +345,7 @@ create or replace function public.cal_outbox_failed(o public.cal_outbox, p_now t
     || coalesce(' for "' || (select title from public.cal_events where id = o.event_id) || '"', ' for ' || to_char(o.month, 'FMMonth'))
     || ' failed after 5 tries. ' || case o.kind when 'alert' then 'It is saved and waits for you. A reminder with its review link comes 48 hours after it was sent in.'
                                                 when 'reminder' then 'Its review link is in the first email about it.'
+                                                when 'preview' then 'The monthly email waits for your Send. Its link comes to your phone on Thursday.'
                                                 else 'Open its review link and press Send again.' end, p_now) $$;
 
 -- Takes one email for sending, or gives nothing. An email that no longer fits is dropped, so a no can't land after a yes.

@@ -2,6 +2,7 @@
 // Each email is written when it sends, so it always says what's true at that moment.
 import { type Database, type Env, type Row, canSend, sendOne } from '../_shared/guide.ts';
 import { flyerLink } from './flyer.ts';
+import { previewOf } from './issue.ts';
 import { type Letter, noLetter, toJerome, yesLetter } from './letters.ts';
 import { eventLinkEnds, reviewLink } from './links.ts';
 
@@ -19,6 +20,7 @@ export interface Call {
 export type Answer = [status: number, body: Row];
 
 async function write(c: Call, o: Row): Promise<Letter> {
+  if (o.kind === 'preview') return await previewOf(c, o.month);
   const e = await c.rpc('cal_event', { p_id: o.event_id });
   if (o.kind === 'yes') return yesLetter(e);
   if (o.kind === 'no') return noLetter(e);

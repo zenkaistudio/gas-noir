@@ -1,6 +1,7 @@
 // Everything timed, every 15 minutes. Each step means "at or after", so a run that was missed gets caught up by the next one.
 import { all, type Row, stopLeavers } from '../_shared/guide.ts';
 import { dropFlyers, matchFlyer } from './flyer.ts';
+import { moveMonth } from './issue.ts';
 import { type Call, sendLetter } from './outbox.ts';
 
 export async function tick(c: Call): Promise<Record<string, 'ok' | 'error'>> {
@@ -8,7 +9,7 @@ export async function tick(c: Call): Promise<Record<string, 'ok' | 'error'>> {
   const steps: [string, () => Promise<unknown>][] = [
     ['begin', async () => { clean = (await c.rpc('cal_tick_begin')).clean; }],
     ['leavers', () => stopLeavers(c.db, c.env, c.fetch)],
-    // The monthly email moves along here, after the leavers and before the letters, so its preview goes out in the same run.
+    ['month', () => moveMonth(c)],                                       // before the letters, so its preview goes out in the same run
     ['letters', async () => all((await c.rpc('cal_outbox_due', { p_limit: 20 })).map((o: Row) => sendLetter(c, o.id)))],
     ['flyers', async () => all((await c.rpc('cal_flyers_due', { p_limit: 20 })).map((f: Row) => matchFlyer(c, f)))],
     ['expire', () => c.rpc('cal_expire')],

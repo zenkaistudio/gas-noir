@@ -42,8 +42,8 @@ Deno.test('tick: only the scheduler may call it, and health says up or down', as
 });
 
 Deno.test('tick: every step runs, and one that fails never stops the others', async () => {
-  const steps = ['begin', 'leavers', 'letters', 'flyers', 'expire', 'contacts', 'cleanup'];
-  const calls = ['cal_tick_begin', 'cal_mirror_optouts', 'cal_outbox_due', 'cal_flyers_due', 'cal_expire', 'cal_contacts_add', 'cal_cleanup_due'];
+  const steps = ['begin', 'leavers', 'month', 'letters', 'flyers', 'expire', 'contacts', 'cleanup'];
+  const calls = ['cal_tick_begin', 'cal_mirror_optouts', 'cal_issue_plan', 'cal_outbox_due', 'cal_flyers_due', 'cal_expire', 'cal_contacts_add', 'cal_cleanup_due'];
   await using s = await stage();
   for (const [i, call] of calls.entries()) {
     s.wait(DAY);
