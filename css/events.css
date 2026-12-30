@@ -1,0 +1,20 @@
+/* The events pages: light ground, dark buttons. Loads after style.css, which gives them the site's menu and footer. */
+body.events { --ink: #28282B; --soft: #5b5c62; --line: #8a8b91; --accent: #2f658f; background: var(--light); color: var(--ink);
+  font: 500 17px/1.5 Montserrat, Arial, sans-serif; cursor: auto; padding-top: 108px; }
+.events [hidden] { display: none !important; }
+.events > nav { background: var(--ink); }                       /* the menu is made for a dark ground */
+.events a, .events button { cursor: pointer; }
+.events :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.events > nav :focus-visible, .events > .mobile-nav :focus-visible, .events > footer :focus-visible { outline-color: var(--light); }
+
+.events main h1 { font-weight: 800; letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
+.events .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 12px 20px; border: 0; border-radius: 8px;
+  background: var(--ink); color: var(--light); font: 700 16px/1.2 Montserrat, Arial, sans-serif; text-decoration: none; }
+.events .btn:disabled { opacity: .6; cursor: default; }
+.events .txt { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: inherit; text-underline-offset: 5px; }
+
+/* one question, one button (the confirm page) */
+.one { width: min(620px, 100% - 40px); min-height: 64vh; margin-inline: auto; padding-block: clamp(48px, 12vh, 120px); display: grid; gap: 18px; align-content: start; justify-items: start; }
+.one h1 { font-size: clamp(38px, 9vw, 64px); outline: none; }
+.one p { max-width: 34em; }
+#say { min-height: 1.5em; font-weight: 700; }
