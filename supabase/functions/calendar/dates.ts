@@ -38,3 +38,7 @@ function clock(t: string): string {
 
 /* 'Sunday, February 7, 11 AM to 1 PM' */
 export const whenText = (e: Row) => `${dayName(e.starts_at)}, ${clock(e.starts_at)}${e.ends_at ? ' to ' + clock(e.ends_at) : ''}`;
+
+/* '2027-02' → 'February', and → '2027-03' */
+export const monthName = (month: string) => new Date(month + '-01T00:00:00Z').toLocaleDateString('en-CA', { timeZone: 'UTC', month: 'long' });
+export const nextMonth = (month: string) => new Date(Date.parse(month + '-01T00:00:00Z') + 31 * DAY).toISOString().slice(0, 7);
