@@ -357,3 +357,293 @@ Deno.test('tick: with one of its secrets missing the monthly step waits, and use
     assertEquals([await at(s, TUESDAY), await month(s)], ['ok', [undefined]], name);
   }
 });
+
+// ---- Jerome's buttons, on the review page
+/* What the link in the preview opens. */
+const link = (s: Stage) => ({ month: '2027-02', code: /review\/#m=2027-02&#38;t=([\w-]{32})"/.exec(previews(s)[0].htmlContent)![1] });
+const look = (s: Stage, l: Row = link(s)) => s.call(handle, 'calendar/review', { kind: 'issue', ...l });
+const press = async (s: Stage, action: string) => { const { result, issue } = (await s.call(handle, 'calendar/issue', { ...link(s), action })).body; return [result, issue.status]; };
+
+Deno.test('F7: the first ever goes with his Send, on Thursday, and opens the calendar just before', async () => {
+  await using s = await ready({ first: true });
+  await at(s, TUESDAY);
+  assertMatch(previews(s)[0].htmlContent, /The first one ever needs your Send/);
+  assertEquals(await press(s, 'send'), ['ok', 'approved']);
+  await run(s, DAY);
+  assertEquals([sentOnes(s), await isOpen(s)], [[], false]);                                               // his yes doesn't make it early
+  const real = s.fetch;
+  let openWhenSent = false;
+  s.fetch = (async (input: string, init: RequestInit = {}) => { if (/sendNow/.test(input)) openWhenSent = await isOpen(s); return await real(input, init); }) as typeof fetch;
+  await at(s, THURSDAY);
+  assertEquals([sentOnes(s), openWhenSent], [[[NAME, 'queued']], true]);
+});
+
+Deno.test('F7: his yes never covers no events, nobody on the list or too few emails, and a held first email leaves the calendar closed', async () => {
+  for (const [reason, given, credits] of [['no_events', { events: 0 }, 300], ['no_people', { people: 0 }, 300], ['few_emails', {}, 10]] as [string, Row, number][]) {
+    await using s = await ready({ first: true, ...given });
+    await at(s, TUESDAY);
+    await press(s, 'send');
+    s.brevo.credits = credits;
+    await at(s, THURSDAY);
+    assertEquals([await month(s), sentOnes(s), await isOpen(s), (await alerts(s)).length], [['held', reason], [], false, 1], reason);
+    s.wait(5);
+    assertEquals(await press(s, 'send'), ['ok', 'approved']);
+    await run(s, 15);
+    assertEquals([await month(s), (await alerts(s)).length], [['held', reason], 2], reason);               // he tried again, so he hears again
+  }
+});
+
+Deno.test('F8 F10: 7 events or no preview go with his Send, within one run', async () => {
+  for (const [given, times] of [[{ events: 7 }, [TUESDAY, THURSDAY]], [{}, [THURSDAY]]] as [Row, string[]][]) {
+    await using s = await ready(given);
+    for (const time of times) await at(s, time);
+    assertEquals(await press(s, 'send'), ['ok', 'approved']);
+    await run(s, 15);
+    assertEquals(sentOnes(s), [[NAME, 'queued']]);
+  }
+});
+
+Deno.test('F12: with email_on off, even his Send waits for the switch', async () => {
+  await using s = await ready({ emailOn: false });
+  await at(s, TUESDAY);
+  await press(s, 'send');
+  await at(s, THURSDAY);
+  assertEquals([await month(s), sentOnes(s)], [['approved'], []]);
+  await s.sql('update cal_state set email_on = true');
+  await run(s, 15);
+  assertEquals(sentOnes(s), [[NAME, 'queued']]);
+});
+
+Deno.test('F21: Stop works on a preview, a yes and a held month, ends the alerts, and Send brings it back', async () => {
+  await using s = await ready({ events: 7 });
+  await at(s, TUESDAY);
+  assertEquals([await press(s, 'stop'), await press(s, 'stop'), await press(s, 'send'), await press(s, 'send'), await press(s, 'stop')],
+    [['ok', 'stopped'], ['already', 'stopped'], ['ok', 'approved'], ['already', 'approved'], ['ok', 'stopped']]);
+  await at(s, THURSDAY);
+  assertEquals([await month(s), sentOnes(s), await alerts(s)], [['stopped'], [], []]);
+
+  await using q = await ready({ events: 7 });
+  await at(q, TUESDAY);
+  await at(q, THURSDAY);
+  assertEquals([await month(q), await press(q, 'stop')], [['held', 'few_events'], ['ok', 'stopped']]);
+  await run(q, 60);
+  assertEquals([await month(q), sentOnes(q), (await alerts(q)).length, await q.rpc('cal_month_late')], [['stopped'], [], 1, null]);
+});
+
+/* Deleted inside Brevo: no number and no name finds it any more. Whoever got it still has it. */
+const erase = (s: Stage) => { Object.assign(s.brevo.campaigns.at(-1)!, { id: 0, name: 'Deleted' }); };
+const got = (s: Stage) => s.brevo.campaigns.flatMap((c) => c.reached);
+
+Deno.test('F11: Brevo stopped it, or it is gone from there: he hears what to do, and Stop and then Send asks about that same one. Never a second campaign, never a second email', async () => {
+  const STOPPED = /Brevo stopped it, so some people may not have it yet\. .*"GND events 2027-02" under suspended campaigns, and press Resume\..* If Brevo won't resume it, press Stop\. https/;
+  const GONE = /It was deleted inside Brevo, so nobody can say who got it, and we don't send another one\. Press Stop to end these alerts\. https/;
+  const ways: [string, RegExp, (s: Stage) => void][] = [                                                   // we never ask for Brevo's count, so one that's missing changes nothing
+    ['stopped_there', STOPPED, (s) => s.brevo.finish(1, 'suspended', 0)],
+    ['stopped_there', STOPPED, (s) => s.brevo.finish(1, 'suspended', 2)],
+    ['stopped_there', STOPPED, (s) => s.brevo.finish(1, 'cancelled', 1)],
+    ['gone', GONE, erase],
+    ['gone', GONE, (s) => { s.brevo.finish(1, 'suspended', 2); erase(s); }],
+    ['gone', GONE, (s) => { s.brevo.finish(1); erase(s); }],
+  ];
+  for (const [reason, words, happens] of ways) {
+    await using s = await ready();
+    await at(s, TUESDAY);
+    await at(s, THURSDAY);
+    happens(s);
+    const have = got(s);
+    await run(s, 15);
+    const { can, has_campaign } = (await look(s)).body.issue, told = await alerts(s);
+    assertEquals([await month(s), can, has_campaign, told.length, (await s.sql("select attempts from cal_issues where month = '2027-02-01'"))[0].attempts], [['failed', reason], ['stop'], true, 1, 0]);
+    assertMatch(told[0], words);
+    assertEquals([await press(s, 'retry'), await press(s, 'stop')], [['refused', 'failed'], ['ok', 'stopped']]);
+    await run(s, DAY);
+    assertEquals([await month(s), (await alerts(s)).length], [['stopped'], 1]);                            // Stop ends the alerts
+    assertEquals([await press(s, 'send'), (await look(s)).body.issue.has_campaign], [['ok', 'approved'], true]);         // so the page says that we ask Brevo first
+    await run(s, 60);
+    assertEquals([await month(s), s.brevo.campaigns.length, got(s)], [['failed', reason], 1, have]);
+  }
+});
+
+Deno.test('F11: resumed inside Brevo after he pressed Stop: his Send finds it going, and then sent. Nobody gets it twice', async () => {
+  await using s = await ready();
+  await at(s, TUESDAY);
+  await at(s, THURSDAY);
+  s.brevo.finish(1, 'suspended', 1);
+  await run(s, 15);
+  await press(s, 'stop');
+  s.brevo.finish(1, 'in_process', 2);
+  await press(s, 'send');
+  await run(s, 15);
+  assertEquals(await month(s), ['sending']);
+  s.brevo.finish(1);
+  await run(s, 15);
+  assertEquals([await month(s), sentOnes(s), got(s).length], [['sent'], [[NAME, 'sent']], 3]);
+});
+
+Deno.test('F11: it was stopped, and then deleted inside Brevo: he hears that too', async () => {
+  await using s = await ready();
+  await at(s, TUESDAY);
+  await at(s, THURSDAY);
+  s.brevo.finish(1, 'suspended', 1);
+  await run(s, 15);
+  erase(s);
+  await run(s, 30);
+  assertEquals([await month(s), (await alerts(s)).length], [['failed', 'gone'], 2]);
+});
+
+Deno.test('F11: a draft is left, because Brevo ran out of emails or kept saying no: his button sends that same one, and if he deleted it nothing goes', async () => {
+  const cases: [string[], string, (s: Stage) => Promise<unknown>][] = [
+    [['held', 'few_emails'], 'send', async (s) => {                                                        // Brevo says so when we press send
+      const real = s.fetch;
+      s.fetch = ((input: string, init: RequestInit = {}) => { if (/sendNow/.test(input)) s.brevo.credits = 0; return real(input, init); }) as typeof fetch;
+      await at(s, THURSDAY);
+      s.fetch = real;
+      s.brevo.credits = 300;
+    }],
+    [['failed', 'brevo'], 'retry', async (s) => { s.broken = /sendNow/; await at(s, THURSDAY); await run(s, 2 * DAY); s.broken = null; }],      // five times no
+  ];
+  for (const [waits, button, left] of cases) for (const deleted of [false, true]) {
+    await using s = await ready();
+    await at(s, TUESDAY);
+    await left(s);
+    assertEquals([await month(s), sentOnes(s)], [waits, [[NAME, 'draft']]]);
+    if (deleted) erase(s);
+    assertEquals(await press(s, button), ['ok', 'approved']);
+    await run(s, 30);
+    assertEquals([await month(s), sentOnes(s)], deleted ? [['failed', 'gone'], [['Deleted', 'draft']]] : [['sending'], [[NAME, 'queued']]]);
+  }
+});
+
+Deno.test('F18: a test send goes to the test list only, and a finished one does not touch the real month', async () => {
+  await using s = await ready({ first: true });
+  s.brevo.contacts.set('own@example.test', { email: 'own@example.test', listIds: [9], emailBlacklisted: false, attributes: {} });
+  const test = (headers: Record<string, string> = { 'x-guide-secret': 'test-secret' }, action = 'test') => s.call(handle, 'calendar/issue', { month: '2027-02', action }, headers);
+  assertEquals([(await test({})).status, (await test({ 'x-guide-secret': 'guess' })).status, (await test(undefined, 'send')).status], [403, 403, 403]);
+  assertEquals((await test()).body, { result: 'ok', issue: null, emails_left: 300 });
+  assertEquals([sentOnes(s), s.brevo.campaigns[0].recipients.listIds, await s.sql('select * from cal_issues'), await isOpen(s)], [[['TEST 2027-01-12 10:00', 'queued']], [9], [], false]);
+  s.brevo.finish(1);
+  assertEquals([(await test({}, 'test-count')).status, (await test({ 'x-guide-secret': 'guess' }, 'test-count')).status], [403, 403]);
+  assertEquals((await test(undefined, 'test-count')).body, { result: 'ok', issue: null, name: 'TEST 2027-01-12 10:00', status: 'sent', people: 1 });
+  assertEquals([await s.sql('select * from cal_issues'), await isOpen(s)], [[], false]);
+  await at(s, TUESDAY);
+  assertMatch(previews(s)[0].htmlContent, /The first one ever needs your Send/);
+  await press(s, 'send');
+  await at(s, THURSDAY);
+  assertEquals([await month(s), sentOnes(s)[1]], [['sending'], [NAME, 'queued']]);
+  for (const env of [{ BREVO_TEST_LIST_ID: undefined }, { BREVO_TEST_LIST_ID: '8' }, { BREVO_TEST_LIST_ID: '7' }, { BREVO_EVENTS_LIST_ID: undefined }]) {      // missing, or the number of a real list
+    await using bare = await ready({ env });
+    for (const action of ['test', 'test-count']) {
+      assertEquals([(await bare.call(handle, 'calendar/issue', { month: '2027-02', action }, { 'x-guide-secret': 'test-secret' })).body, bare.brevo.campaigns], [{ error: 'not-configured' }, []]);
+    }
+  }
+});
+
+Deno.test('F18: a no from Brevo is said with the question it was about, no test goes out without the emails left, and a count it leaves out is not a zero', async () => {
+  await using s = await ready({ first: true });
+  const test = async (action: string, month = '2027-02') => {
+    const { status, body: { result, issue: _, ...more } } = await s.call(handle, 'calendar/issue', { month, action }, { 'x-guide-secret': 'test-secret' });
+    return [status, result, more];
+  };
+  assertEquals(await test('test', '2027-05'), [200, 'refused', { why: 'no approved event in 2027-05', emails_left: 300 }]);
+  s.broken = /v3\/account$/;
+  assertEquals([await test('test'), s.brevo.campaigns], [[200, 'refused', { why: 'Brevo said 503 to GET /account' }], []]);
+  s.broken = /sendNow$/;
+  assertEquals([await test('test'), sentOnes(s)], [[200, 'refused', { why: 'Brevo said 503 to POST /emailCampaigns/1/sendNow' }], [['TEST 2027-01-12 10:00', 'draft']]]);
+  s.broken = null;
+  s.brevo.campaigns[0].name = NAME;                                                                        // a real name on the test list isn't a test
+  assertEquals(await test('test-count'), [200, 'refused', { why: 'no TEST campaign on the test list' }]);
+  s.brevo.campaigns[0].name = 'TEST';
+  const real = s.fetch;
+  s.fetch = (async (input: string, init: RequestInit = {}) => {
+    const res = await real(input, init);
+    return String(input).includes('statistics=') ? Response.json({ ...await res.json(), statistics: {} }) : res;
+  }) as typeof fetch;
+  assertEquals(await test('test-count'), [200, 'ok', { name: 'TEST', status: 'draft', people: null }]);
+});
+
+Deno.test('U4 B3: a monthly link opens its own month, changes nothing by itself, and stops on the 8th', async () => {
+  await using s = await ready({ events: 7 });
+  await at(s, TUESDAY);
+  const before = await s.sql('select * from cal_issues'), { status, body: { issue, html } } = await look(s);
+  assertEquals([status, await s.sql('select * from cal_issues')], [200, before]);
+  assertEquals([issue.month, issue.status, issue.has_campaign, issue.first, issue.preview_at, issue.send_at, issue.people, issue.brevo_people, issue.can, issue.events.length],
+    ['2027-02', 'previewed', false, false, TUESDAY, THURSDAY, 3, 3, ['send', 'stop'], 7]);
+  assertMatch(issue.events[0].link, /^https:\/\/gasnoir\.digital\/events\/review\/#e=[0-9a-f-]{36}&t=[\w-]{32}$/);
+  assertMatch(html, /<title>February in Toronto: 7 community events<\/title>/);
+  for (const route of ['review', 'issue']) {
+    const go = async (over: Row) => { const r = await s.call(handle, 'calendar/' + route, { kind: 'issue', action: 'send', ...link(s), ...over }); return [r.status, r.body.error]; };
+    const eventCode = issue.events[0].link.split('&t=')[1];
+    assertEquals([await go({ month: '2027-03' }), await go({ code: eventCode }), await go({ code: undefined })], [[403, 'link'], [403, 'link'], [403, 'link']]);
+    s.at(EIGHTH);
+    assertEquals(await go({}), [410, 'old']);
+    s.at(TUESDAY);
+  }
+  s.brevo.fail = 503;
+  assertEquals((await look(s)).body.issue.brevo_people, null);
+  assertEquals([await press(s, 'party'), await month(s)], [['refused', 'previewed'], ['previewed']]);
+});
+
+/* The same dice for the same seed. */
+function dice(seed: number) {
+  return (sides: number) => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) % sides;
+  };
+}
+
+/* 12 months, up to 60 steps each, some of them past the 8th. More: SEED=500 MONTHS=300 deno test -A supabase/functions/calendar/issue.test.ts --filter "any order"
+   Inside Brevo anything can happen to our campaign, with one exception that the spec accepts (section 13): sending a draft that isn't saved on our side yet. */
+Deno.test('F11: whatever happens, in any order: one campaign goes out at most, nobody gets a month twice, and nothing goes without a yes or the rules', async () => {
+  const from = Number(Deno.env.get('SEED') ?? 105), many = Number(Deno.env.get('MONTHS') ?? 12);
+  let proved = 0;
+  for (let seed = from; seed < from + many; seed++) {
+    const roll = dice(seed), done: string[] = [], events = 7 + roll(2), first = !roll(3);
+    await using s = await ready({ events, first });
+    await at(s, TUESDAY);
+    const { code } = link(s), sends: string[] = [], real = s.fetch;
+    s.fetch = (async (input: string, init: RequestInit = {}) => {                                          // every campaign we pressed send on and Brevo took
+      const c = s.brevo.campaigns.find((x) => input.endsWith(`/${x.id}/sendNow`)), draft = c?.status === 'draft';
+      try { return await real(input, init); } finally { if (draft && c!.status === 'queued') sends.push(c!.name); }
+    }) as typeof fetch;
+    let yes = events === 8 && !first, gone = false;                                                        // the rules let it go by itself, until it's held, stopped or failed
+    const push = (action: string) => async () => {
+      const { result } = (await s.call(handle, 'calendar/issue', { month: '2027-02', code, action })).body;
+      if (result === 'ok') { yes = action !== 'stop'; proved += Number(gone && yes); }
+    };
+    s.at('2027-01-28T14:45:00Z');
+    for (let step = 0; step < 60; step++) {
+      const [r] = await s.sql("select status, campaign_id from cal_issues where month = '2027-02-01'"), [{ email_on }] = await s.sql('select email_on from cal_state');
+      if (['held', 'stopped', 'failed'].includes(r.status)) yes = false;
+      if (['sent', 'skipped'].includes(r.status)) break;
+      const [{ n: approved }] = await s.sql("select count(*)::int as n from cal_events where status = 'approved'"), c = s.brevo.campaigns.at(-1);
+      const his = ['held', 'failed', 'stopped'].includes(r.status), trouble = s.brevo.fail || s.brevo.mute || s.brevo.credits < 63 || !approved || !email_on;
+      const theirs = c?.id && (c.status !== 'draft' || r.campaign_id) ? c.id : 0, open = theirs && !['draft', 'sent'].includes(c!.status);
+      const later = (minutes: number) => () => { s.wait(minutes); return tick(s); };
+      const acts: [number, string, () => unknown][] = [                                                    // how often, what
+        [his ? 2 : 5, 'a run', later(15)], [his ? 1 : 3, 'hours later, a run', later(60 * (1 + roll(12)))], [1, 'days later, a run', later(DAY * (1 + roll(4)))],
+        [2, 'a run that dies', async () => { const back = dies(s, roll(25), !roll(2)); await later(15)(); back(); }],
+        [his ? 3 : 1, 'Send', push('send')], [1, 'Stop', push('stop')], [his ? 3 : 1, 'Try again', push('retry')],
+        [1, 'switch off', () => s.sql('update cal_state set email_on = false')], [1, 'Brevo down', () => { s.brevo.fail = 503; }], [1, 'answers lost', () => { s.brevo.mute = true; }],
+        [1, 'few emails left', () => { s.brevo.credits = 10; }], [1, 'no events', () => s.sql("update cal_events set status = 'cancelled'")],
+        [trouble ? 5 : 0, 'all back', async () => {
+          Object.assign(s.brevo, { fail: 0, mute: false, credits: 300 });
+          await s.sql("update cal_events set status = 'approved'");
+          await s.sql('update cal_state set email_on = true');
+        }],
+        [open ? 3 : 0, 'stopped there', () => s.brevo.finish(theirs, roll(4) ? 'suspended' : 'cancelled', roll(3))], [open ? 1 : 0, 'resumed', () => s.brevo.finish(theirs, 'in_process', 1 + roll(2))],
+        [theirs ? 1 : 0, 'finished there', () => s.brevo.finish(theirs)], [c?.id ? 1 : 0, 'deleted there', () => { erase(s); gone ||= !!sends.length; }],
+      ];
+      let n = roll(acts.reduce((sum, [often]) => sum + often, 0));
+      const [, what, act] = acts.find(([often]) => (n -= often) < 0)!, before = sends.length;
+      done.push(what);
+      await act();
+      const have = got(s), so = `seed ${seed}, after: ${done.join(', ')}`;
+      assertEquals(have.length, new Set(have).size, 'somebody got it twice, ' + so);
+      assertEquals([sends.length <= 1, sends.every((name) => name === NAME)], [true, true], 'more than one went out, ' + so);
+      if (sends.length > before) assertEquals([yes, email_on, approved > 0, s.now() >= Date.parse(THURSDAY), s.now() < Date.parse(EIGHTH)], Array(5).fill(true), 'it went out and should not have, ' + so);
+    }
+  }
+  assertEquals(proved > 1, true, `only ${proved} times he said yes after a sent one was deleted, so this proved nothing`);
+});

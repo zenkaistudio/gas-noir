@@ -1,8 +1,9 @@
-// The review page. A link's code opens one event. Looking changes nothing, only /decide does.
+// The review page. A link's code opens one event, or one monthly email (issue.ts). Looking changes nothing, only /decide and /issue do.
 import type { Row } from '../_shared/guide.ts';
 import { HOUR } from './dates.ts';
 import { checkEvent, clean } from './fields.ts';
 import { change, checkFlyer, flyerLink, matchFlyer } from './flyer.ts';
+import { reviewIssue } from './issue.ts';
 import { eventLinkEnds, isCode } from './links.ts';
 import { type Answer, type Call, sendFor } from './outbox.ts';
 
@@ -16,6 +17,7 @@ async function opened(c: Call, b: Row): Promise<Row | Answer> {
 }
 
 export async function review(c: Call, b: Row): Promise<Answer> {
+  if (b.kind === 'issue') return await reviewIssue(c, b);
   const event = await opened(c, b);
   return Array.isArray(event) ? event as Answer : [200, await shown(c, event)];
 }

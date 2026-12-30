@@ -5,12 +5,12 @@
 //   - each save checks that this run still holds the month, the last one right before pressing send
 //   - before anything else we ask Brevo what became of it, so a lost answer can't become a second email
 import { type Row, stopLeavers } from '../_shared/guide.ts';
-import { createCampaign, emailsLeft, findCampaign, getCampaign, peopleOn, Refused, sendNow, updateCampaign } from './campaign.ts';
-import { DAY, monthDates } from './dates.ts';
+import { createCampaign, emailsLeft, findCampaign, getCampaign, newestTest, peopleOn, Refused, sendNow, updateCampaign } from './campaign.ts';
+import { DAY, monthDates, there } from './dates.ts';
 import { type Letter, monthAlert, previewLetter } from './letters.ts';
-import { issueLinkEnds, reviewLink } from './links.ts';
+import { isCode, issueLinkEnds, reviewLink } from './links.ts';
 import { monthlyEmail } from './monthly.ts';
-import type { Call } from './outbox.ts';
+import type { Answer, Call } from './outbox.ts';
 
 const NEEDS = ['BREVO_API_KEY', 'BREVO_SENDER', 'BREVO_EVENTS_LIST_ID', 'CAL_LINK_SECRET'];
 const BUSY = ['queued', 'in_process', 'in_review', 'cancelling'];
@@ -132,3 +132,53 @@ export async function previewOf(c: Call, month: string): Promise<Letter> {
   const [r] = await c.db('/rest/v1/cal_issues?month=eq.' + month);
   return previewLetter((await shown(c, r)).issue, await reviewLink(c.env, 'issue', month.slice(0, 7)), c.now());
 }
+
+/* The month behind a review link, or what's wrong with the link. */
+async function opened(c: Call, b: Row): Promise<Row | Answer> {
+  if (!await isCode(c.env, 'issue', b.month, b.code)) return [403, { error: 'link' }];
+  const [r] = await c.db(`/rest/v1/cal_issues?month=eq.${b.month}-01`);
+  return r && c.now() < issueLinkEnds(b.month) ? r : [410, { error: 'old' }];
+}
+
+/* The review page: the month, and the email as it would go out right now. */
+export async function reviewIssue(c: Call, b: Row): Promise<Answer> {
+  const r = await opened(c, b);
+  if (Array.isArray(r)) return r as Answer;
+  const { issue, events } = await shown(c, r);
+  return [200, { issue, html: events.length ? written(c, issue.month, events).html : null }];
+}
+
+/* /issue: Jerome's Send, Stop and Try again. Nothing goes out from here. /tick does that, at 10 AM on Thursday or on its next run after that. */
+export async function press(c: Call, b: Row): Promise<Answer> {
+  const r = await opened(c, b);
+  if (Array.isArray(r)) return r as Answer;
+  const to = b.action === 'stop' ? 'stopped' : ['send', 'retry'].includes(b.action) ? 'approved' : null;
+  const moved = to && await c.rpc('cal_issue_move', { p_month: r.month, p_to: to });
+  const [now] = moved ? [moved] : await c.db('/rest/v1/cal_issues?month=eq.' + r.month);
+  return [200, { result: moved ? 'ok' : now.status === to ? 'already' : 'refused', issue: (await shown(c, now)).issue }];
+}
+
+// ---- the test list. Only for whoever holds the scheduler's secret. Nothing here touches cal_issues, so a test can't be mistaken for the real one
+
+/* When Brevo says no, the answer names the question. */
+async function onTestList(c: Call, job: (list: number) => Promise<Row>): Promise<Answer> {
+  const [list, ...real] = ['BREVO_TEST_LIST_ID', 'BREVO_EVENTS_LIST_ID', 'BREVO_LIST_ID'].map((name) => Number(c.env.get(name)));
+  if (!list || !real.every((id) => id && id !== list)) return [503, { error: 'not-configured' }];      // a real list's number here would send the test to everybody on it
+  try {
+    return [200, { result: 'ok', issue: null, ...await job(list) }];
+  } catch (e) {
+    if (e instanceof Refused) return [200, { result: 'refused', issue: null, why: e.message }];
+    throw e;
+  }
+}
+
+/* A real send of this month's email. Its name starts with TEST. The emails left come first: without that answer the real one could never go. */
+export const testSend = (c: Call, month: string) => onTestList(c, async (list) => {
+  const emails_left = await emailsLeft(c), events = await c.rpc('cal_issue_events', { p_month: month + '-01' });
+  if (!events.length) return { result: 'refused', why: 'no approved event in ' + month, emails_left };
+  await sendNow(c, await createCampaign(c, 'TEST ' + there(c.now()), list, written(c, month, events)));
+  return { emails_left };
+});
+
+/* What became of the newest test, and how many people got it. */
+export const testCount = (c: Call) => onTestList(c, async (list) => await newestTest(c, list) ?? { result: 'refused', why: 'no TEST campaign on the test list' });
