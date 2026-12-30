@@ -137,9 +137,10 @@ export async function startFollowUps(db: Database, env: Env, doFetch: Fetch, r: 
   const guide = r.source === 'free-guide';
   const listIds = guide ? lists(env, 'BREVO_LIST_ID', 'BREVO_EVENTS_LIST_ID') : lists(env, 'BREVO_EVENTS_LIST_ID');
   if (!env.get('BREVO_API_KEY') || !listIds.length) return;
-  // Marked us as spam, or bounced, since they pressed: they join nothing, and Brevo's own block stays. Pressing already lifted an unsubscribe.
-  const [never] = await db('/rest/v1/net_suppressions?' + new URLSearchParams({ select: 'reason', channel: 'eq.email', addr: 'eq.' + r.email.toLowerCase(), limit: '1' }));
-  if (never) { await db(`/rest/v1/cap_signups?id=eq.${r.id}`, 'PATCH', { sync_status: 'held' }); return; }
+  // On the never-again list since they pressed: they go the way everybody goes who leaves. An earlier press may have put them on Brevo's list,
+  // with only the answer lost. If it's an old goodbye that arrived late, they stay 'pending' until cal_mirror_optouts has taken it back.
+  const [never] = await db('/rest/v1/net_suppressions?' + new URLSearchParams({ select: 'at', channel: 'eq.email', addr: 'eq.' + r.email.toLowerCase(), limit: '1' }));
+  if (never) return await stopFollowUps(db, env, doFetch, r.email, never.at);
   // Brevo fills its emails with this and may not escape it, so letters, spaces, hyphens and apostrophes only.
   const typed = realName(r).replace(/[<>]/g, '');
   const name = /^[\p{L}\p{M}'\u2019 -]+$/u.test(typed) ? typed : '';
