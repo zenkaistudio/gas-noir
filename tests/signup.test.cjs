@@ -67,7 +67,10 @@ test('a 2xx clears the queue', async () => {
 test('no consent or a bad email never reaches the network', async () => {
   const f = fakeFetch(200);
   assert.equal((await client(f).submit({ email: 'ada@example.com', consent: false }, meta)).error, 'consent');
-  assert.equal((await client(f).submit({ email: 'nope', consent: true }, meta)).error, 'email');
+  // the server's rule (isEmail in supabase/functions/_shared/guide.ts), so a wrong address is named here and not sent in vain
+  for (const email of ['nope', 'ada,bo@example.com', 'ada@example.com;', '<ada@example.com>', 'ad\u00e9@example.com']) {
+    assert.equal((await client(f).submit({ email, consent: true }, meta)).error, 'email', email);
+  }
   assert.equal(f.calls.length, 0);
 });
 

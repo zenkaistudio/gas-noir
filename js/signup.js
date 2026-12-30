@@ -83,7 +83,7 @@
     });
   }
   function str(v, max) { return v === undefined || v === null ? '' : String(v).trim().slice(0, max); }
-  function emailOk(e) { return e.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e); }
+  function emailOk(e) { return /^[!-~]{5,254}$/.test(e) && /^[^@<>",;]+@[^@<>",;]+\.[^@<>",;]+$/.test(e); }
 
   /* The payload the function accepts (minus token + elapsed_ms, added per send), or { error }. */
   function buildPayload(fields, meta) {
