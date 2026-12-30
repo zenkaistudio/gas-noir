@@ -20,6 +20,7 @@ $$);
 --        update cap_signups set guide_status = 'pending', guide_attempts = 0 where guide_status = 'failed';
 
 -- Someone unsubscribed by replying or through the link in the guide email (it writes to Jerome). Do both, within 10 business days:
---   1. update cap_signups set unsubscribed_at = now()
---        where site = 'gasnoir.digital' and lower(email) = lower('THEIR EMAIL') and unsubscribed_at is null;
---   2. In Brevo: Contacts, open that person, block them from email campaigns, and remove them from the list "Free guide".
+--   1. select guide_unsubscribe('THEIR EMAIL', 'WHEN THEY LEFT, like 2027-01-12 15:00-05');      the contact list hears about it too
+--   2. If it answers {"newer": true}, they signed up again after that: stop here.
+--      If not, in Brevo: Contacts, open that person, block them from email campaigns (never from single emails too), and take them
+--      off "Free guide" and "Monthly events".
