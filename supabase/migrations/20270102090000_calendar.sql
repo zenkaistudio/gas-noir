@@ -314,3 +314,90 @@ revoke all on function public.cal_moves(public.cal_events, timestamptz), public.
   public.cal_decide(uuid, int, text, jsonb, timestamptz) from public, anon, authenticated;
 grant execute on function public.cal_moves(public.cal_events, timestamptz), public.cal_full(public.cal_events, timestamptz),
   public.cal_decide(uuid, int, text, jsonb, timestamptz) to service_role;
+
+-- ---------- single emails ----------
+-- One retry rule for every email we send: five tries, with these waits in between, about 31 hours in all.
+-- 'sending' means Brevo never answered. Ten minutes later we ask once more with the same key, which doesn't count as a try.
+-- Still nothing: that try is used up, and its wait starts. After the fifth try there's no wait, it closes.
+create or replace function public.mail_due_at(p_status text, p_attempts int, p_asked_again boolean, p_claimed_at timestamptz, p_created_at timestamptz)
+returns timestamptz language sql stable set search_path = '' as $$
+  select case
+    when p_status = 'pending' and p_attempts = 0 then p_created_at
+    when p_status = 'sending' and (not p_asked_again or p_attempts >= 5) then p_claimed_at + interval '10 minutes'
+    when p_status in ('pending','sending') then p_claimed_at + (array['10 minutes','1 hour','6 hours','24 hours'])[p_attempts]::interval
+  end $$;
+
+-- What's due now: the monthly preview first, then the longest overdue, so ones waiting for a later try never block a new one.
+create or replace function public.cal_outbox_due(p_limit int, p_now timestamptz default now()) returns setof public.cal_outbox
+language sql stable set search_path = '' as $$
+  select o.* from public.cal_outbox o, public.mail_due_at(o.status, o.attempts, o.asked_again, o.claimed_at, o.created_at) due
+  where due <= p_now order by o.kind = 'preview' desc, due limit p_limit $$;
+
+-- Says which email never got through. No address in it: organizers' details are deleted after 12 months, and this row isn't.
+create or replace function public.cal_outbox_failed(o public.cal_outbox, p_now timestamptz) returns void language sql set search_path = '' as $$
+  select public.cal_alert('failed:' || o.ref || ':' || public.cal_day(p_now),
+    'The ' || case o.kind when 'alert' then 'email about a new event' when 'reminder' then 'reminder' when 'yes' then 'yes to the organizer'
+                          when 'no' then 'no to the organizer' else 'preview of the monthly email' end
+    || coalesce(' for "' || (select title from public.cal_events where id = o.event_id) || '"', ' for ' || to_char(o.month, 'FMMonth'))
+    || ' failed after 5 tries. ' || case o.kind when 'alert' then 'It is saved and waits for you. A reminder with its review link comes 48 hours after it was sent in.'
+                                                when 'reminder' then 'Its review link is in the first email about it.'
+                                                else 'Open its review link and press Send again.' end, p_now) $$;
+
+-- Takes one email for sending, or gives nothing. An email that no longer fits is dropped, so a no can't land after a yes.
+-- One that's 'sending' may have gone out already, so it closes as sent. Dropped means they never got it, and it can be queued again.
+create or replace function public.cal_outbox_claim(p_id uuid, p_now timestamptz default now()) returns setof public.cal_outbox
+language plpgsql set search_path = '' as $$
+declare o public.cal_outbox; v_now_is text; v_last boolean;
+begin
+  select * into o from public.cal_outbox where id = p_id for update;
+  if not found or coalesce(public.mail_due_at(o.status, o.attempts, o.asked_again, o.claimed_at, o.created_at) > p_now, true) then return; end if;
+  if o.kind = 'preview' then select status into v_now_is from public.cal_issues where month = o.month;
+  else select status into v_now_is from public.cal_events where id = o.event_id; end if;
+  if not coalesce(v_now_is = any(case o.kind when 'yes' then array['approved'] when 'no' then array['declined']
+                                             when 'preview' then array['planned','held'] else array['pending'] end), false) then
+    update public.cal_outbox set status = case o.status when 'sending' then 'sent' else 'dropped' end where id = p_id;
+    return;
+  end if;
+  v_last := o.status = 'sending' and not o.asked_again;           -- no answer yet: the one extra ask, same key, same try
+  if o.attempts >= 5 and not v_last then
+    update public.cal_outbox set status = 'failed' where id = p_id;
+    perform public.cal_outbox_failed(o, p_now);
+    return;
+  end if;
+  return query update public.cal_outbox set status = 'sending', claimed_at = p_now, asked_again = v_last,
+    attempts = o.attempts + case when v_last then 0 else 1 end where id = p_id returning *;
+end $$;
+
+-- What Brevo said: 'sent' or 'refused'. The key changes only after a refusal, because Brevo burns a refused key.
+-- When the preview goes out, the month moves along with it. An answer that comes too late changes nothing.
+create or replace function public.cal_outbox_done(p_id uuid, p_send_key uuid, p_outcome text, p_now timestamptz default now()) returns text
+language plpgsql set search_path = '' as $$
+declare o public.cal_outbox;
+begin
+  select * into o from public.cal_outbox where id = p_id for update;
+  if o.status is distinct from 'sending' or o.send_key <> p_send_key then return o.status; end if;
+  if p_outcome = 'sent' then
+    update public.cal_outbox set status = 'sent', sent_at = p_now where id = p_id;
+    update public.cal_issues set previewed_at = p_now, status = case status when 'planned' then 'previewed' else status end
+      where o.kind = 'preview' and month = o.month;
+    return 'sent';
+  end if;
+  update public.cal_outbox set status = case when attempts >= 5 then 'failed' else 'pending' end, asked_again = false, send_key = gen_random_uuid()
+    where id = p_id returning * into o;
+  if o.status = 'failed' then perform public.cal_outbox_failed(o, p_now); end if;
+  return o.status;
+end $$;
+
+-- "Send again" on the review page. The tries start over.
+create or replace function public.cal_outbox_again(p_id uuid) returns boolean language plpgsql set search_path = '' as $$
+begin
+  update public.cal_outbox set status = 'pending', attempts = 0, asked_again = false, claimed_at = null where id = p_id and status = 'failed';
+  return found;
+end $$;
+
+revoke all on function public.mail_due_at(text, int, boolean, timestamptz, timestamptz), public.cal_outbox_due(int, timestamptz),
+  public.cal_outbox_failed(public.cal_outbox, timestamptz), public.cal_outbox_claim(uuid, timestamptz),
+  public.cal_outbox_done(uuid, uuid, text, timestamptz), public.cal_outbox_again(uuid) from public, anon, authenticated;
+grant execute on function public.mail_due_at(text, int, boolean, timestamptz, timestamptz), public.cal_outbox_due(int, timestamptz),
+  public.cal_outbox_failed(public.cal_outbox, timestamptz), public.cal_outbox_claim(uuid, timestamptz),
+  public.cal_outbox_done(uuid, uuid, text, timestamptz), public.cal_outbox_again(uuid) to service_role;

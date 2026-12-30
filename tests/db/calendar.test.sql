@@ -226,3 +226,127 @@ begin
   assert cal_decide(gen_random_uuid(), 1, 'approve', '{}', t1) = '{"result":"refused","event":null}', 'no such event';
 end $$;
 rollback;
+
+-- ---------- single emails ----------
+begin;
+do $$
+declare
+  t0 timestamptz := '2027-01-12 15:00+00'; t timestamptz;
+  v uuid; o cal_outbox; o2 cal_outbox; w interval; key uuid; i int; s text;
+  waits interval[] := array['10 minutes','1 hour','6 hours','24 hours']::interval[];
+begin
+  update cal_state set submit_on = true;
+
+  -- D9: refused every time. Five tries, each after its own wait and not a second before, then failed and Jerome knows
+  v := pg_temp.submit();
+  select id into v from cal_outbox where event_id = v;
+  t := t0; key := null;
+  for i in 1..5 loop
+    if i > 1 then
+      assert not exists (select 1 from cal_outbox_claim(v, t + waits[i - 1] - interval '1 second')), 'too early for try ' || i;
+      t := t + waits[i - 1];
+    end if;
+    select * into o from cal_outbox_claim(v, t);
+    assert o.attempts = i and o.status = 'sending' and o.claimed_at = t and o.send_key is distinct from key, 'try ' || i;
+    assert not exists (select 1 from cal_outbox_claim(v, t)), 'already being sent';
+    key := o.send_key;
+    s := cal_outbox_done(v, key, 'refused', t);
+    assert s = case when i < 5 then 'pending' else 'failed' end, 'after try ' || i || ': ' || s;
+  end loop;
+  assert t = t0 + interval '31 hours 10 minutes', 'about 31 hours';
+  assert not exists (select 1 from cal_outbox_due(20, t + interval '10 days')), 'failed stays failed';
+  assert (select message from gnd_site_requests where service = 'Events alert')
+         = 'The email about a new event for "Black Makers Brunch" failed after 5 tries. It is saved and waits for you. A reminder with its review link comes 48 hours after it was sent in.', 'the alert names the email, and says where the link is';
+  assert not cal_outbox_again(gen_random_uuid()) and cal_outbox_again(v) and not cal_outbox_again(v), 'send again, only from failed';
+  select * into o from cal_outbox_claim(v, t);
+  assert o.attempts = 1, 'the tries start over';
+
+  -- F20, the queue's side: no answer. One extra ask with the same key that isn't a try, then that try's own wait
+  t := t0 + interval '3 days';
+  for i in 1..5 loop
+    update cal_outbox set status = 'pending', attempts = i - 1, asked_again = false, claimed_at = t - interval '2 days' where id = v;
+    select * into o from cal_outbox_claim(v, t);
+    assert not exists (select 1 from cal_outbox_claim(v, t + interval '599 seconds')), 'waits ten minutes for an answer';
+    select * into o2 from cal_outbox_claim(v, t + interval '10 minutes');
+    assert o2.attempts = i and o2.asked_again and o2.send_key = o.send_key, 'extra ask on try ' || i;
+    if i < 5 then
+      assert not exists (select 1 from cal_outbox_claim(v, t + interval '10 minutes' + waits[i] - interval '1 second')), 'then the wait of try ' || i;
+      select * into o2 from cal_outbox_claim(v, t + interval '10 minutes' + waits[i]);
+      assert o2.attempts = i + 1 and not o2.asked_again and o2.send_key = o.send_key, 'a new try, still the same key';
+    end if;
+  end loop;
+  -- D9: a crash on the last try closes as failed, never left hanging
+  assert (select id from cal_outbox_due(20, t + interval '20 minutes') where id = v) = v, 'the scheduler sees it';
+  assert not exists (select 1 from cal_outbox_claim(v, t + interval '20 minutes')), 'nothing more to send';
+  assert pg_temp.letter((select ref from cal_outbox where id = v)) = 'failed', 'closed as failed';
+  assert (select count(*) from gnd_site_requests where service = 'Events alert') = 2, 'and Jerome knows';
+  select * into o2 from cal_outbox where id = v;
+  perform cal_outbox_failed(jsonb_populate_record(o2, jsonb_build_object('ref', k, 'kind', k)), t) from unnest(array['reminder','yes','no']) k;
+  assert (select array_agg(split_part(message, 'tries. ', 2) order by message) from gnd_site_requests where message ~ '^The (reminder|yes|no) ') = array['Open its review link and press Send again.',
+    'Its review link is in the first email about it.', 'Open its review link and press Send again.'], 'what to do next, for each kind';
+
+  -- an answer to the extra ask counts, a late one with an old key doesn't
+  update cal_outbox set status = 'sending', attempts = 2, asked_again = true, claimed_at = t where id = v;
+  assert cal_outbox_done(v, gen_random_uuid(), 'sent', t) = 'sending', 'wrong key';
+  assert cal_outbox_done(v, o.send_key, 'sent', t) = 'sent' and cal_outbox_done(v, o.send_key, 'refused', t) = 'sent', 'sent is final';
+  assert not exists (select 1 from cal_outbox_claim(v, t + interval '5 days')), 'never again';
+end $$;
+rollback;
+
+begin;
+do $$
+declare t0 timestamptz := '2027-01-12 15:00+00'; t1 timestamptz := '2027-01-13 15:00+00'; v uuid; o cal_outbox;
+begin
+  update cal_state set submit_on = true;
+
+  -- D9: 25 emails waiting for a later try don't block a new one, and the preview goes first
+  for i in 1..25 loop perform pg_temp.submit(jsonb_build_object('email', 'w' || i || '@example.test')); end loop;
+  update cal_outbox set attempts = 3, claimed_at = t0;            -- due 6 hours later
+  v := pg_temp.submit('{"email":"new@example.test"}', t0 + interval '1 hour');
+  assert (select array_agg(event_id) from cal_outbox_due(20, t0 + interval '1 hour')) = array[v], 'only the new one is due';
+  insert into cal_issues (month) values ('2027-02-01');
+  insert into cal_outbox (ref, kind, month, created_at) values ('preview:2027-02', 'preview', '2027-02-01', t0 + interval '7 hours');
+  assert (select (array_agg(kind))[1] = 'preview' and count(*) = 20 from cal_outbox_due(20, t0 + interval '7 hours')), 'preview first, 20 at most';
+  assert (select (array_agg(event_id))[2] = v from cal_outbox_due(20, t0 + interval '7 hours')), 'then the longest overdue';
+
+  -- the preview takes the month with it
+  select * into o from cal_outbox_claim((select id from cal_outbox where kind = 'preview'), t1);
+  assert cal_outbox_done(o.id, o.send_key, 'sent', t1) = 'sent', 'preview sent';
+  assert (select status = 'previewed' and previewed_at = t1 from cal_issues), 'planned becomes previewed';
+  update cal_issues set status = 'held', hold_reason = 'no_preview', previewed_at = null;
+  update cal_outbox set status = 'pending', attempts = 0 where id = o.id;
+  select * into o from cal_outbox_claim(o.id, t1);
+  perform cal_outbox_done(o.id, o.send_key, 'sent', t1);
+  assert (select status = 'held' and previewed_at = t1 from cal_issues), 'a held month stays held';
+
+  -- F14: declined, then approved. Only the yes, if the no hadn't gone yet
+  v := pg_temp.submit('{"email":"f14@example.test"}', t1);
+  perform pg_temp.act(v, 'decline', '{"reason":"Too far."}'); perform pg_temp.act(v, 'approve');
+  assert not exists (select 1 from cal_outbox o2, cal_outbox_claim(o2.id, t1) where o2.event_id = v and o2.kind in ('no','alert')), 'nothing old goes out';
+  assert pg_temp.letter('decision:' || v || ':declined') = 'dropped' and pg_temp.letter('alert:' || v) = 'dropped', 'dropped';
+  select * into o from cal_outbox_claim((select id from cal_outbox where ref = 'decision:' || v || ':approved'), t1);
+  assert o.kind = 'yes', 'the yes goes';
+  assert cal_outbox_done(o.id, o.send_key, 'sent', t1) = 'sent', 'yes sent';
+
+  -- cancelled and restored: they heard the yes already, so nothing new
+  perform pg_temp.act(v, 'cancel'); perform pg_temp.act(v, 'approve');
+  assert pg_temp.letter('decision:' || v || ':approved') = 'sent', 'one yes, ever';
+
+  -- F32: cancelled before the yes went out, then restored. They get their yes
+  v := pg_temp.submit('{"email":"f32@example.test"}', t1);
+  perform pg_temp.act(v, 'approve'); perform pg_temp.act(v, 'cancel');
+  assert not exists (select 1 from cal_outbox o2, cal_outbox_claim(o2.id, t1) where o2.event_id = v and o2.kind = 'yes'), 'cancelled: no yes';
+  perform pg_temp.act(v, 'approve', at => t1 + interval '1 day');
+  assert (select cal_full(e, t1)->'email' from cal_events e where id = v) = '{"kind":"yes","status":"pending"}', 'the review page shows it';
+  assert exists (select 1 from cal_outbox o2, cal_outbox_claim(o2.id, t1 + interval '1 day') where o2.event_id = v and o2.kind = 'yes'), 'restored: the yes goes';
+
+  -- the yes went out but Brevo's answer got lost, then cancelled and restored: they may have it already, so it never goes again
+  v := pg_temp.submit('{"email":"lost@example.test"}', t1);
+  perform pg_temp.act(v, 'approve');
+  perform cal_outbox_claim(id, t1) from cal_outbox where event_id = v and kind = 'yes';
+  perform pg_temp.act(v, 'cancel');
+  assert not exists (select 1 from cal_outbox o2, cal_outbox_claim(o2.id, t1 + interval '15 minutes') where o2.event_id = v and o2.kind = 'yes'), 'cancelled: not asked again';
+  perform pg_temp.act(v, 'approve', at => t1 + interval '1 day');
+  assert pg_temp.letter('decision:' || v || ':approved') = 'sent', 'the same yes never goes twice';
+end $$;
+rollback;
