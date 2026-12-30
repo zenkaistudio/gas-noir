@@ -1,6 +1,6 @@
 // The words of every single email the calendar sends. outbox.ts sends them, and a reply always reaches Jerome.
 import { INBOX, MAILING_ADDRESS, type Row, SITE } from '../_shared/guide.ts';
-import { dayName, whenText } from './dates.ts';
+import { DAY, dayName, monthName, whenText } from './dates.ts';
 
 export interface Letter { to: string; subject: string; html: string }
 
@@ -51,3 +51,58 @@ export const noLetter = (e: Row): Letter => ({ to: e.organizer_email, subject: '
   `<p><b>Why:</b> ${esc(e.decline_reason)}</p>`,
   '<p>Something changed, or did we get it wrong? Reply to this email.</p>',
 ) });
+
+// ---- to Jerome, about the monthly email. `i` is the month the way the review page shows it (issue.ts).
+
+const FREE = 240;                                                        // the free plan's 300 a day, without the 60 that issue.ts keeps for other emails
+const most = (i: Row) => Math.max(i.people, i.brevo_people ?? 0);
+
+/* The same rules as cal_issue_move, in words. */
+function ifNothing(i: Row, now: number): string {
+  const n = i.events.length, day = dayName(i.send_at) + ' at 10 AM', left = Date.parse(i.send_at) - now;
+  if (!i.numbers.state.email_on) return "nothing goes out. The monthly email's switch is off, so Send won't work yet either.";
+  if (!n) return `nothing goes out. There isn't one approved event for ${monthName(i.month)} yet.`;
+  if (left <= 0) return 'nothing goes out. This preview came too late, so the email waits for your Send. Press it and it goes within 15 minutes.';
+  if (i.first) return `nothing goes out. The first one ever needs your Send. Press it and the calendar opens ${day}, and then the email goes.`;
+  if (left < DAY) return 'nothing goes out. This preview came less than a day before the email, so it waits for your Send.';
+  if (n < 8) return `nothing goes out. ${n} event${n === 1 ? ' is' : 's are'} approved, and with fewer than 8 it waits for your Send. Get to 8 by Thursday and it goes by itself.`;
+  return `it goes out ${day}${most(i) > FREE ? " only if Brevo's paid plan is on" : ''}. Don't want it to? Press Stop.`;
+}
+
+export function previewLetter(i: Row, link: string, now: number): Letter {
+  const name = monthName(i.month), n = i.numbers, brevo = i.brevo_people, head = (words: string) => `<p style="margin:28px 0 8px;font-size:20px;font-weight:700">${words}</p>`;
+  const ours = (i.people === 1 ? '1 person' : i.people + ' people') + ' on our side', people = [brevo === null ? `${ours}. Brevo's count couldn't be read.` : `${ours}, ${brevo} in Brevo.`];
+  if (brevo !== null && Math.abs(i.people - brevo) > 2) people.push("<b>Those two don't match.</b> The email goes to the people in Brevo, so have it checked before Thursday.");
+  if (most(i) > FREE) people.push("<b>More than 240 people don't fit in one day on Brevo's free plan.</b> Without the paid plan this email will be held.");
+  else if (most(i) >= 200) people.push('Brevo\'s free plan sends 300 emails a day, for everything we send, so the paid plan is next.');
+  const numbers = [
+    ['New people on the list', n.new_people], ['Events sent in', n.submitted], ['Approved', n.approved], ['Waiting for you', n.waiting], ['Asked for help', n.help],
+    ['Views, Creatives + business owners', n.counts.view_creative], ['Views, Black + Caribbean Toronto', n.counts.view_culture], ['Ticket taps', n.counts.ticket], ['Shares', n.counts.share],
+    ['Added to a calendar', n.counts.calendar], ['Taps on our own events', n.counts.ours],
+  ];
+  return { to: INBOX, subject: `Preview: ${name} in Toronto, ${i.events.length} event${i.events.length === 1 ? '' : 's'}`, html: page(
+    `<p style="font-size:20px"><b>If you do nothing,</b> ${ifNothing(i, now)}</p>`,
+    button(link, 'See the email, then Send or Stop'),
+    head('Who gets it'), `<p>${people.join(' ')}</p>`,
+    head("What's in it"), i.events.length ? '' : '<p>Nothing yet.</p>',
+    ...i.events.map((e: Row) => `<p style="margin:0 0 10px"><b>${esc(e.title)}</b><br>${esc(whenText(e))}${e.ours ? '. Gas Noir event' : ''}. <a href="${esc(e.link)}" style="color:#28282B">Open</a></p>`),
+    head('The last 30 days'), `<p>${numbers.map(([what, count]) => `${what}: ${count ?? 0}`).join('<br>')}</p>`,
+  ) };
+}
+
+const WHY: Record<string, string> = {
+  first: 'The first one ever needs your Send.',
+  few_events: 'Fewer than 8 events are approved, so it waits for your Send.',
+  no_preview: "The preview didn't get to you in time, so it waits for your Send.",
+  late_preview: 'The preview came less than a day before, so it waits for your Send.',
+  no_events: "There isn't one approved event. Approve some, then press Send.",
+  no_people: 'Nobody is on the Monthly events list in Brevo. Get that fixed, then press Send.',
+  few_emails: "Brevo doesn't have enough emails left today for everybody. Up to 240 people: press Send tomorrow. More than that: it needs the paid plan.",
+  stopped_there: "Brevo stopped it, so some people may not have it yet. Open Brevo, find \"GND events MONTH\" under suspended campaigns, and press Resume. It then only goes to people who didn't get it. This page notices by itself. If Brevo won't resume it, press Stop.",
+  gone: "It was deleted inside Brevo, so nobody can say who got it, and we don't send another one. Press Stop to end these alerts.",
+  brevo: "Brevo said no, or didn't answer. Press Try again. We ask Brevo first, so nobody gets it twice.",
+};
+/* No link: it doesn't open any more, so the month is closed and no button would work. */
+export const monthAlert = (r: Row, link: string | null) => `The monthly events email for ${monthName(r.month.slice(0, 7))} ` + (link
+  ? `${r.status === 'held' ? 'is on hold' : "didn't finish"}. ${WHY[r.hold_reason].replace('MONTH', r.month.slice(0, 7))} ${link}`
+  : `didn't finish in time, so this month is closed. Nothing to press.${r.campaign_id ? ' Some people may have it.' : ''}`);
