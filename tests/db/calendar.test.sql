@@ -103,7 +103,7 @@ begin
   -- help wanted lands where Jerome's phone alert looks
   v := pg_temp.submit('{"help":["flyers","promo"],"email":"help@example.test"}');
   assert (select row(kind, name, email, service, status, created_at) = row('contact'::text, 'Test Organizer'::text, 'help@example.test'::text, 'Event help'::text, 'new'::text, t0)
-          and message like 'Wants help with flyers, promo for "Black Makers Brunch" on February 7. https://gasnoir.digital/events/?e=black-makers-brunch-%'
+          and message like 'Wants help with flyers, promo for "Black Makers Brunch" on February 7. Review it from the "New event" email. Its page, once you approve it: https://gasnoir.digital/events/?e=black-makers-brunch-%'
           from gnd_site_requests where id = md5('cal-help:' || v)::uuid), 'help request';
   assert (select count(*) from gnd_site_requests) = 1, 'and only when they asked';
 
@@ -745,6 +745,16 @@ begin
   perform net_suppress('email', x, 'unsubscribed', 'heard late', feb);
   assert not exists (select 1 from cal_mirror_optouts(mid)), 'they came back, so no block';
   assert (select unsubscribed_at from cap_signups where id = a) = feb and (select unsubscribed_at from cap_signups where id = b) is null, 'only the old one';
+  assert net_last_opt_out(x) is null, 'and it no longer counts, so their invites go on';
+
+  -- a bounce or a spam complaint: every sign-up is over, a newer one too, and it stays on the never-again list as what it was
+  x := 'spam@example.test';
+  a := pg_temp.signup(x, jan); perform pg_temp.press(a, jan);
+  b := pg_temp.signup(x, mar); perform pg_temp.press(b, mar);
+  perform net_suppress('email', x, 'complained', 'brevo spam', feb);
+  assert (select array_agg(m) from cal_mirror_optouts(mid) m) = array[x], 'blocked in Brevo too';
+  assert not exists (select 1 from cap_signups where id in (a, b) and unsubscribed_at is distinct from feb), 'both are over';
+  assert guide_unsubscribe(x, feb, mid) = '{"newer":false}' and (select array_agg(reason) from net_suppressions where addr = x) = array['complained'], 'no unsubscribe made up';
 end $$;
 rollback;
 

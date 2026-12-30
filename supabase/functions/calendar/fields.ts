@@ -1,6 +1,6 @@
 // What an organizer may send, and how it's cleaned. The database's own rules are the second lock.
 // `bad` names every field with a problem: missing, length, wrong, past (already started), far (more than 120 days away).
-import type { Row } from '../_shared/guide.ts';
+import { isEmail, type Row } from '../_shared/guide.ts';
 import { DAY, there, toronto } from './dates.ts';
 
 export interface Checked { p: Row; bad: Record<string, string> }
@@ -70,7 +70,7 @@ export function checkForm(b: Row, now: number): Checked {
   const out = checkEvent(b, now), { p, bad } = out;
   text(b, out, 'name', 1, 120);
   p.email = clean(b.email).toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email) || !/^[!-~]{5,254}$/.test(p.email)) bad.email = p.email ? 'wrong' : 'missing';
+  if (!isEmail(p.email)) bad.email = p.email ? 'wrong' : 'missing';
   p.help = ['flyers', 'content', 'tickets', 'promo'].filter((h) => Array.isArray(b.help) && b.help.includes(h));
   if (b.permission !== true) bad.permission = 'missing';
   p.permission_version = clean(b.permission_version);

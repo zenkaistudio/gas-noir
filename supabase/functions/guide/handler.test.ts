@@ -66,13 +66,14 @@ Deno.test('open: someone who has unsubscribed is not put back on the follow-ups'
 Deno.test('retry: needs the secret, sends what is waiting, leaves the new, the sent and the unconfirmed alone', async () => {
   const w = world();
   w.rows.push(signup({ guide_status: 'pending', email: 'waiting@example.com' }), signup({ guide_status: 'pending', created_at: ago(1), email: 'new@example.com' }), signup());
-  w.rows.push(signup({ guide_status: 'pending', unsubscribed_at: ago(5), email: 'left@example.com' }), signup({ site: 'gasnoir.ca', guide_status: 'none', guide_token: null, doi_confirmed_at: ago(5), sync_status: 'pending' }));   // never GND's list
+  w.rows.push(signup({ guide_status: 'pending', unsubscribed_at: ago(5), email: 'left@example.com' }), signup({ site: 'gasnoir.ca', guide_status: 'none', guide_token: null, doi_confirmed_at: ago(5), sync_status: 'pending' }),   // never GND's list
+    signup({ site: 'gasnoir.ca', guide_status: 'none', guide_token: null, doi_confirmed_at: ago(9), sync_status: 'pending', unsubscribed_at: ago(5) }));
   assertEquals((await handle(post('retry', {}), env(), w.fetch, w.later)).status, 403);
   assertEquals((await handle(post('retry', {}, { 'x-guide-secret': 'undefined' }), env({ GUIDE_SECRET: undefined }), w.fetch, w.later)).status, 403);
   assertEquals(w.emails.length, 0);
   assertEquals((await handle(post('retry', {}, secret), env(), w.fetch, w.later)).status, 200);
   assertEquals(w.emails.map((e) => e.to[0].email), ['waiting@example.com']);
-  assertEquals(w.contacts.length, 0);
+  assertEquals([w.contacts.length, w.blocked.length], [0, 0]);
 });
 
 Deno.test('retry: Brevo took the email but its reply was lost → the person still gets one, not two', async () => {
@@ -139,7 +140,7 @@ Deno.test('unsubscribe: never opened the guide, so Brevo has no such contact →
 
 Deno.test('unsubscribe: Brevo is down → recorded here at once, 429 so Brevo calls again, and retry blocks them later', async () => {
   const w = world({ brevo: 503 });
-  w.rows.push(signup({ sync_status: 'synced' }));
+  w.rows.push(signup({ sync_status: 'synced', doi_confirmed_at: ago(15) }));
   const body = { event: 'unsubscribed', email: 'ada@example.com' };
   assertEquals((await handle(post('unsubscribe', body, secret), env(), w.fetch, w.later)).status, 429);
   assert(w.rows[0].unsubscribed_at);
@@ -158,7 +159,7 @@ Deno.test('unsubscribe: our database is down → 429, so Brevo calls again', asy
 
 Deno.test('unsubscribe: done → the row leaves the follow-ups, and retry has nothing left to block', async () => {
   const w = world();
-  w.rows.push(signup({ sync_status: 'synced' }), signup({ sync_status: 'synced', email: 'bo@example.com' }));
+  w.rows.push(signup({ sync_status: 'synced', doi_confirmed_at: ago(15) }), signup({ sync_status: 'synced', doi_confirmed_at: ago(15), email: 'bo@example.com' }));
   await handle(post('unsubscribe', { event: 'unsubscribe', email: 'ada@example.com' }, secret), env(), w.fetch, w.later);
   assertEquals(w.rows.map((r) => r.sync_status), ['held', 'synced']);
   await handle(post('retry', {}, secret), env(), w.fetch, w.later);

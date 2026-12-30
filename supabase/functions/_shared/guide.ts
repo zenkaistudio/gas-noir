@@ -60,9 +60,13 @@ export function brevo(env: Env, doFetch: Fetch, path: string, body: unknown, met
   });
 }
 
-/* Anyone can type anything in the name box, about anyone's address. Only something that looks like a name goes in an email. */
+/* The same rule as the table Jerome's phone alert reads, so it never refuses an address we took. Brevo is as strict. */
+export const isEmail = (e: string) => /^[!-~]{5,254}$/.test(e) && /^[^@<>",;]+@[^@<>",;]+\.[^@<>",;]+$/.test(e);
+
+/* Anyone can type anything in the name box, about anyone's address. Only something that looks like a name goes in an email.
+   No { }: Brevo runs what's inside as its own code. */
 function realName(r: Row): string {
-  const first = String(r.first_name || '');
+  const first = String(r.first_name || '').replace(/[{}]/g, '');
   return first.length <= 40 && !/[.:/@]/.test(first) ? first : '';
 }
 
@@ -137,7 +141,7 @@ export async function startFollowUps(db: Database, env: Env, doFetch: Fetch, r: 
   const [never] = await db('/rest/v1/net_suppressions?' + new URLSearchParams({ select: 'reason', channel: 'eq.email', addr: 'eq.' + r.email.toLowerCase(), limit: '1' }));
   if (never) { await db(`/rest/v1/cap_signups?id=eq.${r.id}`, 'PATCH', { sync_status: 'held' }); return; }
   // Brevo fills its emails with this and may not escape it, so letters, spaces, hyphens and apostrophes only.
-  const typed = realName(r).replace(/[<>{}]/g, '');
+  const typed = realName(r).replace(/[<>]/g, '');
   const name = /^[\p{L}\p{M}'\u2019 -]+$/u.test(typed) ? typed : '';
   const res = await brevo(env, doFetch, '/contacts', {
     email: r.email, listIds, updateEnabled: true,
@@ -151,9 +155,13 @@ export async function startFollowUps(db: Database, env: Env, doFetch: Fetch, r: 
     : { sync_status: 'failed', sync_error: 'Brevo refused this contact (400)' });
 }
 
+/* Who left and is still on Brevo's list, or may be: when Brevo's answer got lost, the row still says 'pending'. */
+const LEFT = { site: 'eq.gasnoir.digital', sync_status: 'in.(synced,pending)', doi_confirmed_at: 'not.is.null', unsubscribed_at: 'not.is.null' };
+export const leavers = (db: Database): Promise<Row[]> => db('/rest/v1/cap_signups?' + new URLSearchParams({ ...LEFT, order: 'created_at', limit: '25' }));
+
 /* They left, at the time Brevo says (null: now). Marks every sign-up made before that, and our contact list.
    Brevo keeps one opt-out list for single emails and another for campaigns. Leaving either one has to mean leaving both.
-   If they've confirmed a newer sign-up since, they're back, and Brevo is left alone. */
+   If they've confirmed a newer sign-up since, they're back, and Brevo is left alone. Not after a spam complaint or a bounce: that's for good. */
 export async function stopFollowUps(db: Database, env: Env, doFetch: Fetch, email: string, at: string | null) {
   const { newer } = await db('/rest/v1/rpc/guide_unsubscribe', 'POST', { p_email: email, p_at: at }) as Row;
   if (newer || !env.get('BREVO_API_KEY')) return;
@@ -163,16 +171,15 @@ export async function stopFollowUps(db: Database, env: Env, doFetch: Fetch, emai
   if (!res.ok && res.status !== 404) throw new Error(`follow-up block ${res.status}`);
   // Blocked is what counts. Coming off the lists is extra, one at a time, because Brevo may refuse a list they were never on.
   await Promise.allSettled(lists(env, 'BREVO_LIST_ID', 'BREVO_EVENTS_LIST_ID').map((list) => brevo(env, doFetch, contact, { unlinkListIds: [list] }, 'PUT')));
-  await db('/rest/v1/cap_signups?' + new URLSearchParams({ email: 'eq.' + email, sync_status: 'eq.synced', unsubscribed_at: 'not.is.null' }),
+  await db('/rest/v1/cap_signups?' + new URLSearchParams({ ...LEFT, email: 'eq.' + email }),
     'PATCH', { sync_status: 'held' });
 }
 
 /* People who left on the contact list's side, not through Brevo: marks their sign-ups with the time they left, then blocks them in Brevo.
-   Whoever Brevo can't take now stays 'synced', so the next run gets them, and so does /guide/retry. */
+   Whoever Brevo can't take now keeps their status, so the next run gets them, and so does /guide/retry. */
 export async function stopLeavers(db: Database, env: Env, doFetch: Fetch) {
   await db('/rest/v1/rpc/cal_mirror_optouts', 'POST', {});
-  const leaving = await db('/rest/v1/cap_signups?sync_status=eq.synced&unsubscribed_at=not.is.null&order=created_at&limit=25');
-  await all(leaving.map((r) => stopFollowUps(db, env, doFetch, r.email, r.unsubscribed_at)));
+  await all((await leavers(db)).map((r) => stopFollowUps(db, env, doFetch, r.email, r.unsubscribed_at)));
 }
 
 /* Every one gets its turn, whatever happens to the others. Then the first problem counts. */

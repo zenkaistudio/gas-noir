@@ -114,6 +114,7 @@ Deno.test('Turnstile fail, wrong hostname or missing token → 403, no insert', 
 Deno.test('bad fields → 400', async () => {
   for (const b of [
     good({ consent_version: 'test-filled', email: 'nope' }),
+    good({ consent_version: 'test-filled', email: 'ada,bo@example.com' }),       // the alert table refuses it
     good({ consent_version: 'test-filled', consent: false }),
     good({ consent_version: 'unknown' }),
     good({ consent_version: 'test-filled', site: 'other.site' }),

@@ -2,7 +2,7 @@
 //   /guide/open         they pressed the button behind an emailed link: confirm the address. Guide readers also get the PDF
 //   /guide/retry        the database's scheduler, every 15 minutes: send what is still waiting, finish what failed
 //   /guide/unsubscribe  Brevo's webhook: they left, marked us as spam, or the address bounced. Record it here too, and stop the emails
-import { database, type Env, pdfLink, type Row, sendWaiting, startFollowUps, stopFollowUps } from '../_shared/guide.ts';
+import { database, type Env, leavers, pdfLink, type Row, sendWaiting, startFollowUps, stopFollowUps } from '../_shared/guide.ts';
 
 const ORIGINS = ['https://gasnoir.digital', 'https://www.gasnoir.digital'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,7 +30,7 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch, late
     // Those last two change nothing.
     const { state, row } = await db('/rest/v1/rpc/guide_confirm', 'POST', { p_token: token }) as Row;
     if (state === 'unknown') return Response.json({ error: 'link' }, { status: 404, headers });
-    if (state === 'confirmed') later(startFollowUps(db, env, doFetch, row, now));
+    if (state === 'confirmed') later(Promise.allSettled([startFollowUps(db, env, doFetch, row, now)]));     // no answer from Brevo: still 'pending', so the retry does it
     return Response.json({ state, ...(row.source === 'free-guide' ? { pdfUrl: await pdfLink(db, env) } : {}) }, { headers });
   }
 
@@ -43,7 +43,7 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch, late
     const waiting = due.filter((r) => Date.parse(r.created_at) < now() - 10 * 60_000);
     const readers = await db(q({ guide_token: 'not.is.null', sync_status: 'eq.pending', doi_confirmed_at: 'not.is.null', unsubscribed_at: 'is.null', order: 'created_at', limit: '25' }));
     // Unsubscribed while Brevo was down, or while they were being added: still on the list, so take them off now.
-    const leaving = await db(q({ sync_status: 'eq.synced', unsubscribed_at: 'not.is.null', order: 'created_at', limit: '25' }));
+    const leaving = await leavers(db);
     const done = await Promise.allSettled([
       ...waiting.map((r) => sendWaiting(db, env, doFetch, r.id)),
       ...readers.map((r) => startFollowUps(db, env, doFetch, r, now)),
@@ -60,9 +60,10 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch, late
       try {
         // Brevo's own time. Its notice can arrive days late, after they've signed up again.
         const at = /^\d{10}$/.test(String(b.ts_event)) ? new Date(b.ts_event * 1000).toISOString() : null;
-        // Brevo blocks spam and bounces by itself. Our never-again list has to know too, so a new sign-up can't undo it.
+        // Spam or a bounce goes on our never-again list first, so a new sign-up can't undo it. Then they're off the monthly email like
+        // everybody who leaves. Brevo may only block single emails for them, and the monthly one is a campaign.
         if (never) await db('/rest/v1/rpc/net_suppress', 'POST', { p_channel: 'email', p_addr: email, p_reason: never, p_source: 'brevo ' + b.event, p_at: at });
-        else await stopFollowUps(db, env, doFetch, email, at);
+        await stopFollowUps(db, env, doFetch, email, at);
       } catch (e) {
         console.error('unsubscribe', (e as Error).message);              // a status only: no addresses in logs
         return new Response(null, { status: 429 });                      // the only answer that makes Brevo call again

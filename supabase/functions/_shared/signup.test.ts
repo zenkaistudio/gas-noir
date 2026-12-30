@@ -263,11 +263,12 @@ Deno.test('sign-up: after a spam complaint or a bounce nothing brings them back,
     await using s = await open();
     await join(s);
     s.wait(DAY);
-    s.brevo.contacts.get(ADA)!.emailBlacklisted = true;                                 // Brevo does this itself, then tells us
     s.broken = /net_suppress/;
     assertEquals((await told(s, event)).status, 429);
     s.broken = null;
+    assertEquals(s.brevo.on(EVENTS_LIST), [ADA]);
     assertEquals((await told(s, event)).status, 200);
+    assertEquals(s.brevo.on(EVENTS_LIST), [], event + ': no monthly email either');
     s.wait(DAY);
     for (const [source, pdf] of [['events-calendar', 'undefined'], ['free-guide', 'string']]) {
       await signUp(s, source);
@@ -277,7 +278,7 @@ Deno.test('sign-up: after a spam complaint or a bounce nothing brings them back,
     s.wait(20);
     await retry(s);
     const c = s.brevo.contacts.get(ADA)!;
-    assertEquals([c.emailBlacklisted, c.listIds, s.brevo.on(EVENTS_LIST)], [true, [EVENTS_LIST], []], event);
+    assertEquals([c.emailBlacklisted, c.listIds, s.brevo.on(EVENTS_LIST)], [true, [], []], event);
   }
   // the same when the complaint comes in after they pressed, while Brevo couldn't take them yet
   await using s = await open();
@@ -289,4 +290,90 @@ Deno.test('sign-up: after a spam complaint or a bounce nothing brings them back,
   s.wait(20);
   await retry(s);
   assertEquals([s.brevo.contacts.size, (await s.sql('select sync_status from cap_signups'))[0].sync_status], [0, 'held']);
+});
+
+Deno.test('sign-up: a complaint or a bounce takes them off the monthly email, also when Brevo is down, the notice is late, or only the contact list heard it', async () => {
+  const told = (s: Stage, at: number) => s.call(guide, 'guide/unsubscribe', { event: 'spam', email: ADA, ts_event: Math.floor(at / 1000) }, SECRET);
+  const off = async (s: Stage, why: string) => {
+    const c = s.brevo.contacts.get(ADA)!;
+    assertEquals([c.emailBlacklisted, c.listIds, (await s.sql('select distinct sync_status from cap_signups'))[0].sync_status], [true, [], 'held'], why);
+    assertEquals((await s.sql('select reason from net_suppressions')).length, 1, why + ': nobody wrote down an unsubscribe that never happened');
+  };
+  {
+    await using s = await open();
+    await join(s);
+    s.wait(DAY);
+    s.brevo.fail = 503;
+    assertEquals((await told(s, s.now())).status, 429);
+    s.brevo.fail = 0;
+    s.wait(15);
+    await retry(s);                                                                     // Brevo never called again
+    await off(s, 'Brevo was down');
+  }
+  {
+    await using s = await open();
+    await join(s);
+    const complained = s.now() + 60_000;
+    s.wait(8 * DAY);
+    await join(s);
+    s.wait(5);
+    assertEquals((await told(s, complained)).status, 200);
+    await off(s, 'late, after a newer sign-up');
+  }
+  {
+    await using s = await open();
+    await join(s);
+    s.wait(DAY);
+    await s.rpc('net_ingest_brevo', { p: { event: 'invalid_email', email: ADA, 'message-id': '<x>', ts_event: Math.floor(s.now() / 1000) } });
+    assertEquals(s.brevo.on(EVENTS_LIST), [ADA]);
+    s.wait(15);
+    await s.rpc('cal_mirror_optouts');
+    await retry(s);
+    await off(s, 'an address that does not exist');
+  }
+});
+
+Deno.test('sign-up: leaving right after confirming works when Brevo took them but its answer got lost', async () => {
+  await using s = await open();
+  await signUp(s);
+  s.brevo.mute = true;
+  assertEquals((await press(s)).body, { state: 'confirmed' });
+  s.brevo.mute = false;
+  const status = async () => (await s.sql('select sync_status from cap_signups'))[0].sync_status;
+  assertEquals([s.brevo.on(EVENTS_LIST), await status()], [[ADA], 'pending']);
+  s.wait(5);
+  await s.rpc('net_opt_out', { p_email: ADA, p_at: new Date(s.now()).toISOString(), p_source: 'STOP' });     // from one of our own messages
+  s.wait(15);
+  await s.rpc('cal_mirror_optouts');
+  await retry(s);
+  assertEquals([s.brevo.on(EVENTS_LIST), s.brevo.contacts.get(ADA)!.emailBlacklisted, await status()], [[], true, 'held']);
+});
+
+Deno.test('sign-up: hearing late that they left, after they came back, costs nobody their invites, and brings none to who came back for the guide', async () => {
+  for (const source of ['events-calendar', 'free-guide']) {
+    await using s = await open();
+    await join(s);
+    s.wait(DAY);
+    const left = Math.floor(s.now() / 1000);                                            // both notices got stuck on the way
+    s.wait(DAY);
+    await join(s, source);
+    s.wait(DAY);
+    await s.rpc('net_ingest_brevo', { p: { event: 'unsubscribed', email: ADA, 'message-id': '<x>', ts_event: left } });
+    assertEquals((await contact(s)).email_status, 'unsubscribed');
+    s.wait(15);
+    await s.rpc('cal_mirror_optouts');
+    await retry(s);
+    const c = await contact(s);
+    assertEquals([c.email_status, c.tags.includes('gasnoir-list-email'), s.brevo.on(EVENTS_LIST)], ['ok', source === 'events-calendar', [ADA]], source);
+    assertEquals((await s.sql('select * from net_suppressions')).length, 0);
+  }
+});
+
+Deno.test('sign-up: a name typed as template code reaches Brevo without its brackets', async () => {
+  await using s = await open();
+  for (const source of ['events-calendar', 'free-guide']) {
+    await signUp(s, source, { first_name: '{{contact}} {% if' });
+    assert(!/[{}]/.test(s.brevo.emails.at(-1)!.htmlContent), source);
+    assertMatch(s.brevo.emails.at(-1)!.htmlContent, /<p>Hi contact % if, /);
+  }
 });

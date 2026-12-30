@@ -230,7 +230,7 @@ begin
     insert into public.gnd_site_requests (id, created_at, kind, name, email, service, message, page)
     values (md5('cal-help:' || e.id)::uuid, p_now, 'contact', e.organizer_name, e.organizer_email, 'Event help',
       'Wants help with ' || array_to_string(e.help_wanted, ', ') || ' for "' || e.title || '" on ' || to_char(public.cal_day(e.starts_at), 'FMMonth FMDD')
-      || '. https://gasnoir.digital/events/?e=' || e.slug, '/events/submit/');
+      || '. Review it from the "New event" email. Its page, once you approve it: https://gasnoir.digital/events/?e=' || e.slug, '/events/submit/');
   end if;
   if v_total = 39 then
     perform public.cal_alert('full:' || public.cal_day(p_now), '40 events came in within 24 hours, so the form says it''s full. It opens again by itself as the 24 hours pass.', p_now);
@@ -410,9 +410,10 @@ grant execute on function public.mail_due_at(text, int, boolean, timestamptz, ti
 -- ---------- sign-up emails: the guide, and "Confirm your email" ----------
 create index if not exists cap_signups_email_idx on public.cap_signups (lower(email));
 
--- ada+1@ is ada@
+-- ada+1@ is ada@. Gmail also ignores dots, and its two names are one: a.da@googlemail.com is ada@gmail.com
 create or replace function public.guide_person(p_email text) returns text language sql immutable set search_path = '' as $$
-  select regexp_replace(lower(p_email), '\+[^@]*@', '@') $$;
+  select case when plain ~ '@(gmail|googlemail)\.com$' then replace(split_part(plain, '@', 1), '.', '') || '@gmail.com' else plain end
+  from (select regexp_replace(lower(p_email), '\+[^@]*@', '@') as plain) p $$;
 
 -- Has this person had 3 emails from us today?
 create or replace function public.guide_day_full(r public.cap_signups, p_now timestamptz) returns boolean language sql stable set search_path = '' as $$
@@ -518,13 +519,16 @@ end $$;
 
 -- They left, at p_at by Brevo's clock. Marks every sign-up made before that, confirmed or not. A newer confirmed one means
 -- they came back since: then the never-again list stays out of it, and the old rows are held so the retry doesn't block them in Brevo.
+-- After a spam complaint or a bounce nothing counts as coming back, and the never-again list already says why.
 create or replace function public.guide_unsubscribe(p_email text, p_at timestamptz default null, p_now timestamptz default now()) returns jsonb
 language plpgsql set search_path = '' as $$
-declare v_email text := lower(btrim(p_email)); v_at timestamptz := least(coalesce(p_at, p_now), p_now); v_newer boolean; v_invites boolean;
+declare v_email text := lower(btrim(p_email)); v_at timestamptz := least(coalesce(p_at, p_now), p_now); v_never boolean; v_newer boolean; v_invites boolean;
 begin
   perform pg_advisory_xact_lock(hashtext('net_addr:' || v_email));
+  v_never := exists (select 1 from public.net_suppressions where channel = 'email' and addr = v_email and reason <> 'unsubscribed');
   update public.cap_signups set unsubscribed_at = v_at
-    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is null and created_at < v_at;
+    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is null and (v_never or created_at < v_at);
+  if v_never then return '{"newer":false}'; end if;
   select count(*) > 0, coalesce(bool_or(public.cal_names_invites(consent_version)), false) into v_newer, v_invites from public.cap_signups
     where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is null and doi_confirmed_at is not null;
   if not v_newer then
@@ -532,7 +536,7 @@ begin
     return '{"newer":false}';
   end if;
   update public.cap_signups set sync_status = 'held'
-    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is not null and sync_status = 'synced';
+    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is not null and doi_confirmed_at is not null and sync_status in ('synced','pending');
   if not v_invites then                                           -- the invite label came from a sign-up they've left
     update public.net_contacts set tags = array_remove(tags, 'gasnoir-list-email'), used_form = true, updated_at = now() where email = v_email;
   end if;
@@ -698,25 +702,33 @@ begin
   return jsonb_build_object('added', v_added, 'failed', v_failed);
 end $$;
 
--- People who left on the contact list's side: marks their sign-ups here, with the time they left, and gives back the addresses
--- to block in Brevo. Somebody who confirmed a newer sign-up since then isn't in it.
+-- People who left on the contact list's side, marked us as spam or bounced: marks their sign-ups here, with the time it happened,
+-- and gives back the addresses to block in Brevo. Somebody who came back after they left isn't in it. If we only heard late that
+-- they had left, that notice is undone, or they'd miss the invites they asked for.
 create or replace function public.cal_mirror_optouts(p_now timestamptz default now()) returns setof text
 language plpgsql set search_path = '' as $$
 declare s record;
 begin
   for s in select n.addr, n.at from public.net_suppressions n where n.channel = 'email' and n.reason = 'unsubscribed' and n.at <= p_now
-           and exists (select 1 from public.cap_signups c where c.site = 'gasnoir.digital' and lower(c.email) = n.addr and c.unsubscribed_at is null and c.created_at < n.at)
+           and exists (select 1 from public.cap_signups c where c.site = 'gasnoir.digital' and lower(c.email) = n.addr
+                       and c.unsubscribed_at is null and c.doi_confirmed_at is not null and c.created_at > n.at)
+  loop
+    perform public.guide_unsubscribe(s.addr, s.at, p_now);        -- the older sign-ups, and the invite label if only the guide brought them back
+    delete from public.net_suppressions where channel = 'email' and addr = s.addr and reason = 'unsubscribed' and at = s.at;
+    if found then update public.net_contacts set email_status = 'ok', updated_at = now() where email = s.addr and email_status = 'unsubscribed'; end if;
+  end loop;
+  for s in select n.addr, min(n.at) as at, bool_or(n.reason <> 'unsubscribed') as never from public.net_suppressions n where n.channel = 'email' and n.at <= p_now
+           and exists (select 1 from public.cap_signups c where c.site = 'gasnoir.digital' and lower(c.email) = n.addr
+                       and c.unsubscribed_at is null and (c.created_at < n.at or n.reason <> 'unsubscribed')) group by n.addr
   loop
     update public.cap_signups set unsubscribed_at = s.at
-      where site = 'gasnoir.digital' and lower(email) = s.addr and unsubscribed_at is null and created_at < s.at;
-    if not exists (select 1 from public.cap_signups where site = 'gasnoir.digital' and lower(email) = s.addr and unsubscribed_at is null and doi_confirmed_at is not null) then
-      return next s.addr;
-    end if;
+      where site = 'gasnoir.digital' and lower(email) = s.addr and unsubscribed_at is null and (s.never or created_at < s.at);
+    return next s.addr;
   end loop;
 end $$;
 
--- "Take me off your list": deletes the contact and stamps everything still waiting under that address, so nothing brings them back.
--- Their never-again row stays.
+-- Deletes the contact and stamps everything still waiting under that address, so no old sign-up or event brings them back.
+-- It doesn't stop the monthly email and writes no never-again row. That's guide_unsubscribe, and the runbook runs that one first.
 create or replace function public.net_remove_contact(p_email text) returns jsonb language plpgsql set search_path = '' as $$
 declare v_email text := lower(btrim(p_email)); v_contact int; v_signups int; v_events int;
 begin

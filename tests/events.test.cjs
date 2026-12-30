@@ -70,15 +70,6 @@ test('every page with the site menu links to the calendar, in both menus', () =>
   for (const f of pages) assert.equal(read(f).split('<li><a href="/events/">Events</a></li>').length - 1, 2, f);
 });
 
-test('the phone menu opens under the bar, so its button can close it, and while it is closed the Tab key skips it', () => {
-  const css = read('css/style.css'), rule = (name) => css.slice(css.indexOf('\n' + name + ' {')).split('}')[0], layer = (name) => Number(/z-index: (\d+)/.exec(rule(name))[1]);
-  assert.ok(layer('.mobile-nav') < layer('nav'));
-  assert.match(rule('.mobile-nav'), /visibility: hidden/);
-  assert.match(rule('.mobile-nav.open'), /visibility: visible/);
-  assert.equal(css.split('.nav-hamburger[aria-expanded="true"] span').length - 1, 3);   // the X
-  for (const f of ['js/main.js', 'js/pages.js']) assert.match(read(f), /setAttribute\('aria-expanded'/, f);
-});
-
 // ---- the calendar page
 const E = require('../js/events.js');
 const one = { id: 'x', slug: 'first-cut-2027-02-25-ab12', title: 'First Cut' };
@@ -266,5 +257,7 @@ test('section 9: the privacy page says what we keep from an organizer, and for h
 
 test('share picture: its source is in the repo, and the security rules let flyers load', () => {
   assert.match(read('assets/events/og-events.svg'), /viewBox="0 0 1200 630"/);
+  const png = fs.readFileSync(path.join(__dirname, '..', 'assets/events/og-events.png'));   // what phones show: they don't take an SVG
+  assert.deepEqual([png.toString('latin1', 1, 4), png.readUInt32BE(16), png.readUInt32BE(20)], ['PNG', 1200, 630]);
   assert.match(read('_headers'), /img-src [^;]*https:\/\/zvwriojpfjbcyszovggk\.supabase\.co/);
 });

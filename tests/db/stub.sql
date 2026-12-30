@@ -10,13 +10,13 @@ grant usage on schema storage to service_role; grant select on storage.buckets t
 create schema extensions;
 create extension pgcrypto schema extensions;
 
--- Two live tables that aren't in this repo's files, copied 2026-12-25. The first is what Jerome's phone alert reads.
+-- Two live tables that aren't in this repo's files, copied 2026-12-30. The first is what Jerome's phone alert reads.
 create table gnd_site_requests (
   id         uuid primary key default gen_random_uuid(),
   created_at timestamptz not null default now(),
   kind       text not null check (kind in ('booking','contact','optin','newsletter')),
   name       text check (char_length(name) <= 200),
-  email      text not null check (char_length(email) between 5 and 254 and email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  email      text not null check (char_length(email) between 5 and 254 and email like '%_@_%._%') check (email ~ '^[^[:space:]@<>",;]+@[^[:space:]@<>",;]+\.[^[:space:]@<>",;]+$'),
   business   text check (char_length(business) <= 300),
   service    text check (char_length(service) <= 120),
   budget     text check (char_length(budget) <= 120),

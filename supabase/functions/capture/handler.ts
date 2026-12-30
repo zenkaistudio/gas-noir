@@ -6,7 +6,7 @@
 // Every other gasnoir.digital form gets "Confirm your email" while confirm_on is on in cal_state. Nobody joins a list before they confirm.
 // No IP address is stored or sent anywhere.
 
-import { canSend, claimEmail, type Database, database, databaseKey, type Env, pdfLink, type Row, sendEmail, sendWaiting, tellJerome } from '../_shared/guide.ts';
+import { canSend, claimEmail, type Database, database, databaseKey, type Env, isEmail, pdfLink, type Row, sendEmail, sendWaiting, tellJerome } from '../_shared/guide.ts';
 
 type Fetch = typeof fetch;
 
@@ -137,7 +137,7 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, lat
   const clientId = str(b.client_id, 36).toLowerCase();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clientId)) return json(400, { error: 'client_id' }, origin);
   const email = str(b.email, 254).toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !/^[!-~]+$/.test(email)) return json(400, { error: 'email' }, origin);
+  if (!isEmail(email)) return json(400, { error: 'email' }, origin);
   if (b.consent !== true) return json(400, { error: 'consent' }, origin);
   const version = str(b.consent_version, 40);
   const consentText = CONSENT[version];

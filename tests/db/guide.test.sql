@@ -43,6 +43,7 @@ begin
   assert pg_temp.claims(b) = 0, 'fourth';
   assert (select guide_status from cap_signups where id = b) = 'none', 'fourth is closed';
   assert pg_temp.claims(pg_temp.signup('same+1@example.test')) = 0, 'plus-tags are the same person';
+  assert guide_person('A.da.L+news@GoogleMail.com') = 'adal@gmail.com' and guide_person('a.da@example.test') = 'a.da@example.test', 'dots are the same person too, at Gmail only';
   update cap_signups set guide_claimed_at = now() - interval '25 hours' where lower(email) = 'same@example.test';
   assert pg_temp.claims(pg_temp.signup('same@example.test')) = 1, 'next day is fine';
 
