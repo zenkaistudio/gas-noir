@@ -14,9 +14,16 @@ test('the phone menu opens under the bar, so its button can close it, and while 
   for (const f of ['js/main.js', 'js/pages.js']) assert.match(read(f), /setAttribute\('aria-expanded'/, f);
 });
 
-test('sideways: on a short screen the menu starts below the bar, and turning the phone while it is open keeps the button', () => {
-  const css = read('css/style.css'), short = css.slice(css.indexOf('@media (max-height: 480px)')).split('\n}')[0];
-  assert.match(short, /\.mobile-nav \{ padding: 6rem 1\.5rem 0;/);
-  assert.match(short, /\.mobile-nav-links \{ flex-flow: row wrap;/);
-  assert.match(css, /\n\.nav-hamburger\[aria-expanded="true"\] \{ display: flex; \}/);
+test('on a short screen the menu starts below the bar, so the bar covers no link, and held sideways the links sit in rows', () => {
+  const css = read('css/style.css'), at = (query) => { const i = css.indexOf('@media ' + query + ' {'); assert.ok(i > 0, query); return css.slice(i).split('\n}')[0]; };
+  const short = '(max-height: 700px), (max-height: 800px) and (min-width: 431px)', sideways = '(max-height: 480px)';
+  assert.match(at(short), /\.mobile-nav \{ padding: 6rem 1\.5rem 0;/);
+  assert.match(at(sideways), /\.mobile-nav-links \{ flex-flow: row wrap;/);
+  assert.ok(css.indexOf('@media ' + short) < css.indexOf('@media ' + sideways));   // the later one wins
+});
+
+test('the button that closes the menu stays when the phone is turned, and both scripts say when the menu is open', () => {
+  assert.match(read('css/style.css'), /\n\.nav-hamburger\[aria-expanded="true"\] \{ display: flex; \}/);
+  assert.match(read('js/main.js'), /setAttribute\('aria-expanded', isOpen\)/);
+  assert.match(read('js/pages.js'), /setAttribute\('aria-expanded', String\(open\)\)/);
 });

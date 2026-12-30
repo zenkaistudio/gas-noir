@@ -806,9 +806,14 @@ nav.scrolled {
 
 .mobile-nav-cta:hover { background: var(--light); }
 
-/* Phone held sideways: links in rows below the bar, so all of them fit */
-@media (max-height: 480px) {
+/* Short screens: the menu starts below the bar, or the bar covers the first link, and sits closer together so all of it fits */
+@media (max-height: 700px), (max-height: 800px) and (min-width: 431px) {
   .mobile-nav { padding: 6rem 1.5rem 0; gap: 1.5rem; }
+  .mobile-nav-links { gap: 3vh; }
+  .mobile-nav-links a { font-size: 1.8rem; }
+}
+/* Phone held sideways: the links sit in rows */
+@media (max-height: 480px) {
   .mobile-nav-links { flex-flow: row wrap; justify-content: center; gap: 0.75rem 2rem; }
   .mobile-nav-links a { font-size: 1.5rem; }
 }
