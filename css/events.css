@@ -17,7 +17,7 @@ body.events { --ink: #28282B; --soft: #5b5c62; --line: #8a8b91; --accent: #2f658
 .one { width: min(620px, 100% - 40px); min-height: 64vh; margin-inline: auto; padding-block: clamp(48px, 12vh, 120px); display: grid; gap: 18px; align-content: start; justify-items: start; }
 .one h1 { font-size: clamp(38px, 9vw, 64px); outline: none; }
 .one p { max-width: 34em; }
-#say { min-height: 1.5em; font-weight: 700; }
+#say { font-weight: 700; }
 
 /* ---- the calendar page. Carried over from the approved mock-up. 98px is the site's menu, which stays on screen. */
 body.events { --off: #a8321f; --steel: #4682B4; --quiet: #75767c; --rule: #cfccc3; }
