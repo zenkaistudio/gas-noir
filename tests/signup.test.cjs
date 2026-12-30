@@ -229,14 +229,15 @@ test('isConfigured needs endpoint, Turnstile site key AND mailing address', () =
   assert.equal(S.isConfigured(Object.assign({}, ok, { mailingAddress: '{{GND_MAILING_ADDRESS}}' })), false);
 });
 
-test('browser consent wording equals the server copy, for the list and for the guide', () => {
+test('browser consent wording equals the server copy, for every wording', () => {
 
   const ts = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'functions', 'capture', 'handler.ts'), 'utf8');
   const copy = version => {
     const block = ts.slice(ts.indexOf("  '" + version + "':\n"));
     return block.slice(0, block.indexOf("',\n") + 1).match(/'((?:[^'\\]|\\.)*)'/g).slice(1).map(q => q.slice(1, -1)).join('');
   };
-  for (const version of [S.CONFIG.consentVersion, 'gnd-guide-2026-12-v1-draft']) {
+  assert.deepEqual(Object.keys(S.CONSENT), ts.match(/^  'gnd-[a-z0-9-]+(?=':$)/gm).map(k => k.slice(3)));
+  for (const version of Object.keys(S.CONSENT)) {
     assert.equal(copy(version), S.consentText(S.CONFIG, version));
     assert.match(copy(version), /jerome\.gasnoirdigital@gmail\.com/);
   }
@@ -311,4 +312,19 @@ test('no page shows a {{placeholder}} to visitors (comments, scripts and styles 
     }
   })(rootDir);
   assert.deepEqual(bad, []);
+});
+
+test('the page says what is true: a confirm email went out, goes out tomorrow, or there is none', async () => {
+  assert.deepEqual(S.done(undefined, 'ada@example.com'), { text: "You're signed up with ada@example.com.", again: false, help: '' });
+  assert.equal(S.done(undefined, 'ada@example.com', { success: 'Got it.', next: 'Never shown.' }).text, 'Got it.');
+  assert.equal(S.done('sent', 'ada@example.com').text, 'Almost done. Check your email and press the button in it.');
+  assert.equal(S.done('sent', 'a@b.co', { success: 'Got it.', next: 'Your first email comes Thursday, February 25.' }).text,
+    'Almost done. Check your email and press the button in it. Your first email comes Thursday, February 25.');
+  assert.equal(S.done('tomorrow', 'ada@example.com').text, "We've already sent a few today. The next one goes out tomorrow.");
+  assert.equal(S.done('sent', 'a@b.co').help, 'Unsubscribed before and nothing arrived?');
+  for (const c of ['sent', 'tomorrow']) assert.equal(S.done(c, 'a@b.co').again, true, 'a lost email can be sent again');
+  for (const confirm of ['sent', 'tomorrow']) {
+    const f = async () => ({ status: 200, json: async () => ({ ok: true, confirm }) });
+    assert.deepEqual(await client(f).submit(fields, meta), { ok: true, confirm });
+  }
 });

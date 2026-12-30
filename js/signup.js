@@ -23,6 +23,8 @@
      saved, or after 6 s if it is safely kept on the device, so a slow server never locks anyone out.
      It waits while Cloudflare asks "are you a person": opening would hide that box.
      It can fire twice: `saved` turns true and the PDF link arrives when the slow answer does.
+   - data-signup-next="…"     one more sentence, shown only when a confirm email is on its way (the calendar
+     page names the first issue here).
    Tests: node --test tests/
 ============================================ */
 (function (root) {
@@ -45,7 +47,8 @@
      own copy of this exact string per version; tests/signup.test.cjs checks they match. */
   var CONSENT = {
     'gnd-list-2026-12-v1-draft': 'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ',
-    'gnd-guide-2026-12-v1-draft': 'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. '
+    'gnd-guide-2026-12-v1-draft': 'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ',
+    'gnd-events-2027-01-v1-draft': 'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. '
   };
   function consentText(cfg, version) {
     cfg = cfg || CONFIG;
@@ -111,6 +114,20 @@
     if (status >= 200 && status < 300) return 'saved';
     if (status === 400 || status === 422) return 'rejected';
     return 'retry';
+  }
+
+  /* What the page says once the server has the sign-up. `confirm` is the server's answer: a confirm email went out,
+     it goes out tomorrow, or there isn't one (undefined). With one on its way, sending again counts as a new sign-up,
+     so a lost email can be sent again. */
+  function done(confirm, email, form) {
+    form = form || {};
+    if (!confirm) return { text: form.success || 'You\'re signed up with ' + email + '.', again: false, help: '' };
+    return {
+      text: (confirm === 'tomorrow' ? 'We\'ve already sent a few today. The next one goes out tomorrow.'
+        : 'Almost done. Check your email and press the button in it.') + (form.next ? ' ' + form.next : ''),
+      again: true,
+      help: confirm === 'sent' ? 'Unsubscribed before and nothing arrived?' : ''        // an "Email us" link follows it
+    };
   }
 
   function create(cfg) {
@@ -183,7 +200,7 @@
         .catch(function () { clearTimeout(timer); return { state: 'retry' }; });
     }
 
-    /* Resolves { ok:true, pdfUrl? } | { ok:false, rejected:true } |
+    /* Resolves { ok:true, pdfUrl?, confirm? } | { ok:false, rejected:true } |
        { ok:false, queued:bool, offerMailto:true } | { ok:false, error } */
     function submit(fields, meta) {
       if (!ready) return Promise.resolve({ ok: false, error: 'not-ready' });
@@ -197,7 +214,9 @@
         return sleep(i === 0 ? Math.max(wait, TRY_DELAYS[0]) : TRY_DELAYS[i]).then(function () { return send(payload); }).then(function (r) {
           if (r.state === 'saved') {
             unbank(payload.client_id);
-            return r.data && r.data.pdfUrl ? { ok: true, pdfUrl: r.data.pdfUrl } : { ok: true };
+            var out = { ok: true };
+            ['pdfUrl', 'confirm'].forEach(function (k) { if (r.data && r.data[k]) out[k] = r.data[k]; });
+            return out;
           }
           if (r.state === 'rejected') { unbank(payload.client_id); return { ok: false, rejected: true }; }
           i++;
@@ -232,7 +251,7 @@
 
   var api = {
     create: create, buildPayload: buildPayload, classify: classify, uuid: uuid,
-    isPlaceholder: isPlaceholder, isConfigured: isConfigured, consentText: consentText,
+    isPlaceholder: isPlaceholder, isConfigured: isConfigured, consentText: consentText, CONSENT: CONSENT, done: done,
     CONFIG: CONFIG, QUEUE_KEY: QUEUE_KEY, MAX_QUEUE: MAX_QUEUE, MAX_ATTEMPTS: MAX_ATTEMPTS, MIN_ELAPSED_MS: MIN_ELAPSED_MS
   };
   root.GNDSignup = api;
@@ -312,11 +331,11 @@
     return 'mailto:' + CONFIG.email + '?subject=' + encodeURIComponent('List signup — gasnoir.digital')
       + '&body=' + encodeURIComponent('Please add me to the Gas Noir Digital email list: ' + (email || ''));
   }
-  function say(statusEl, text, mailEmail) {
+  function say(statusEl, text, mailEmail, linkText) {
     statusEl.textContent = text;
     if (mailEmail !== undefined) {
       statusEl.appendChild(document.createTextNode(' '));
-      statusEl.appendChild(el('a', { href: mailtoFor(mailEmail) }, 'Email us to join →'));
+      statusEl.appendChild(el('a', { href: mailtoFor(mailEmail) }, linkText || 'Email us to join →'));
     }
   }
   /* Honeypot, consent box (unticked), Turnstile slot, status line. */
@@ -422,8 +441,9 @@
           if (r.offerMailto) tell();
           if (unlock && (r.ok || r.queued)) { say(statusEl, ''); open(r); return; }
           if (r.ok) {
-            form.reset();
-            say(statusEl, form.getAttribute('data-signup-success') || ('You\'re signed up with ' + email + '.'));
+            var d = done(r.confirm, email, { success: form.getAttribute('data-signup-success'), next: form.getAttribute('data-signup-next') });
+            if (d.again) last = {}; else form.reset();             // to send again, the form keeps what they typed
+            if (d.help) say(statusEl, d.text + ' ' + d.help, email, 'Email us'); else say(statusEl, d.text);
           } else if (r.rejected) {
             say(statusEl, 'That didn\'t go through. Check your email address, or', email);
           } else if (r.queued) {
