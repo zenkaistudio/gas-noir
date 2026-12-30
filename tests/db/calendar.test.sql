@@ -914,3 +914,138 @@ begin
   assert cal_numbers(now() + interval '2 hours')->>'people' = '1', 'and came back';
 end $$;
 rollback;
+
+-- ---------- the watcher and the health check ----------
+create function pg_temp.alerts() returns int language sql as $$ select count(*)::int from public.gnd_site_requests where service = 'Events alert' $$;
+
+begin;
+do $$
+declare
+  midnight timestamptz := '2027-02-20 05:00+00'; noon timestamptz := '2027-02-25 17:00+00'; h int; st text; r record;
+  stopped text := 'Brevo stopped it, so some people may not have it yet. Open Brevo, find "GND events 2027-03" under suspended campaigns, and press Resume. It then only goes to people who didn''t get it. The review page notices by itself. If Brevo won''t resume it, press Stop on the review page.';
+  gone text := 'It was deleted inside Brevo, so nobody can say who got it, and we don''t send another one. Press Stop on the review page to end these alerts.';
+begin
+  -- D10: the scheduler stops. One alert a day, not one an hour
+  perform cal_watch(midnight);
+  assert pg_temp.alerts() = 0, 'before the first run there is nothing to watch';
+  update cal_state set last_tick_at = midnight;
+  perform cal_watch(midnight + interval '1 hour');
+  assert pg_temp.alerts() = 0, 'an hour is fine';
+  perform cal_watch(midnight + interval '61 minutes');
+  assert pg_temp.alerts() = 1, 'more than an hour isn''t';
+  for h in 2..8 loop perform cal_watch(midnight + h * interval '1 hour'); end loop;
+  assert pg_temp.alerts() = 1, 'the first one comes at once, and then the night stays quiet';
+  assert (select message from gnd_site_requests) = 'The events calendar stopped running. The last run was February 20 at 12:00 AM. No emails go out until it runs again.', 'in plain words';
+  for h in 9..80 loop
+    perform cal_watch(midnight + h * interval '1 hour');
+    assert pg_temp.alerts() = 2 + (h - 9) / 24, 'then one a day, at 9 AM, hour ' || h;
+  end loop;
+
+  -- Thursday noon and the monthly email isn't sent, stopped or skipped
+  delete from gnd_site_requests;
+  for h in 0..20 loop
+    update cal_state set last_tick_at = noon + h * interval '1 hour';
+    perform cal_watch(noon + h * interval '1 hour' - interval '1 second');
+    assert h > 0 or pg_temp.alerts() = 0, 'not before noon';
+    perform cal_watch(noon + h * interval '1 hour');
+    assert pg_temp.alerts() = 1, 'hour ' || h;
+  end loop;
+  assert (select message from gnd_site_requests) like 'The monthly events email for March isn''t out yet. It''s missing.%', 'which month';
+  update cal_state set last_tick_at = noon + interval '21 hours';
+  perform cal_watch(noon + interval '21 hours');
+  assert pg_temp.alerts() = 2, 'again at 9 AM on Friday, not at midnight';
+  insert into cal_issues (month) values ('2027-03-01');
+  foreach st in array array['planned','previewed','approved','held','stopped','sending','sent','failed','skipped'] loop
+    update cal_issues set status = st, hold_reason = 'first';
+    assert (cal_month_late(noon) is not null) = (st not in ('stopped','sent','skipped')), 'late while ' || st;
+    assert cal_month_late(noon - interval '1 second') is null, 'nothing is late before noon';
+  end loop;
+
+  -- it only asks for what he can really do
+  for r in select * from (values ('held', 'few_events', true, 'It''s held. Send it or stop it from the review link in the preview email.'),
+      ('sending', null, true, 'It''s sending. Brevo hasn''t finished it. Nothing to press, we keep asking.'),
+      ('sending', null, false, 'It''s sending. Its switch is off, so it only goes out if Brevo has it already.'),
+      ('approved', null, false, 'It''s approved. Its switch is off, so it only goes out if Brevo has it already.'),       -- he pressed Send already
+      ('failed', 'stopped_there', true, 'It''s failed. ' || stopped), ('failed', 'stopped_there', false, 'It''s failed. ' || stopped),
+      ('failed', 'gone', true, 'It''s failed. ' || gone), ('failed', 'gone', false, 'It''s failed. ' || gone)) v(status, why, email_on, words) loop
+    delete from gnd_site_requests;
+    update cal_state set email_on = r.email_on, last_tick_at = noon;
+    update cal_issues set status = r.status, hold_reason = r.why;
+    perform cal_watch(noon);
+    assert (select message from gnd_site_requests) = 'The monthly events email for March isn''t out yet. ' || r.words, r.status || ': ' || (select message from gnd_site_requests);
+  end loop;
+  -- from the 8th on no link opens, so there's nothing to press any more
+  foreach h in array array[null, 7] loop
+    delete from gnd_site_requests;
+    update cal_state set last_tick_at = '2027-03-08 15:00+00';
+    update cal_issues set status = 'failed', hold_reason = 'brevo', campaign_id = h;
+    perform cal_watch('2027-03-08 15:00+00');
+    assert (select message from gnd_site_requests) = 'The monthly events email for March didn''t finish in time, so this month is closed. Nothing to press.' || case when h is null then '' else ' Some people may have it.' end, 'closed: ' || (select message from gnd_site_requests);
+  end loop;
+  update cal_issues set status = 'sending';
+  assert cal_month_late('2027-03-20 15:00+00') = '2027-03-01', 'still stuck after the 8th';
+  delete from cal_issues;
+  assert cal_month_late('2027-03-20 15:00+00') is null, 'a month from before we started is not late';
+end $$;
+rollback;
+
+begin;
+reset role;
+insert into ops_tokens (name, token_hash) values ('gnd_request_alert', encode(extensions.digest('test-token', 'sha256'), 'hex')), ('other', encode(extensions.digest('other-token', 'sha256'), 'hex'));
+set role service_role;
+do $$
+declare t0 timestamptz := '2027-02-25 17:00+00'; v uuid; bad text; r jsonb;
+begin
+  update cal_state set submit_on = true;
+  set local role anon;                                            -- the way the health check calls it
+  assert cal_feed('test-token', t0) = '{"tick_minutes":null,"waiting_48h":0,"failed_emails":0,"month_late":true}', 'not live yet';
+  foreach bad in array array['other-token', '', null] loop
+    begin perform cal_feed(bad, t0); assert false, 'let in';
+    exception when invalid_authorization_specification then null; end;
+  end loop;
+  set local role service_role;
+  update cal_state set last_tick_at = t0 - interval '14 minutes 59 seconds';
+  v := pg_temp.submit('{"date":"2027-03-20"}', t0 - interval '48 hours'); perform pg_temp.submit('{"date":"2027-03-20"}', t0 - interval '47 hours');
+  update cal_outbox set status = 'failed', claimed_at = t0 - interval '1 day';
+  v := pg_temp.signup('x@example.test', t0, state => 'failed');
+  update cap_signups set guide_claimed_at = t0 - interval '1 day' where id = v;
+  insert into cal_issues (month, status) values ('2027-03-01', 'sent');
+  assert cal_feed('test-token', t0) = '{"tick_minutes":14,"waiting_48h":1,"failed_emails":3,"month_late":false}', 'counts ' || cal_feed('test-token', t0)::text;
+  assert cal_feed('test-token', t0 + interval '7 days')->>'failed_emails' = '0', 'a week later it stops asking';
+end $$;
+reset role;
+update ops_tokens set revoked_at = now();
+do $$ begin perform public.cal_feed('test-token'); assert false, 'revoked token let in'; exception when invalid_authorization_specification then null; end $$;
+rollback;
+set role service_role;
+
+-- ---------- D1: the whole file ----------
+-- Every name and argument the functions call by, so a rename breaks here and not live. And the public keys really are refused.
+begin;
+do $$
+declare want text; f text;
+begin
+  foreach want in array array['cal_list(p_from,p_to,p_slug,p_now)','cal_count(p_kind,p_event)','cal_submit(p,p_now)','cal_decide(p_id,p_rev,p_action,p,p_now)',
+    'cal_outbox_due(p_limit,p_now)','cal_outbox_claim(p_id,p_now)','cal_outbox_done(p_id,p_send_key,p_outcome,p_now)','cal_outbox_again(p_id)','cal_issue_plan(p_now)',
+    'cal_issue_claim(p_month,p_now)','cal_issue_move(p_month,p_to,p_claim,p_set,p_now)','cal_issue_note(p_month,p_claim,p_set,p_now)','cal_open(p_month,p_claim)',
+    'cal_issue_events(p_month,p_now)','cal_numbers(p_now)','cal_tick_begin(p_now)','cal_expire(p_now)','cal_flyers_due(p_limit)','cal_flyer_done(p_id,p_public,p_gone)',
+    'cal_cleanup_due(p_now)','cal_cleanup(p_gone,p_now)','cal_contacts_add(p_limit,p_now)','cal_contact_add(p_kind,p_id,p_now)','cal_mirror_optouts(p_now)',
+    'cal_alert(p_ref,p_message,p_now)','cal_watch(p_now)','cal_feed(p_token,p_now)','net_remove_contact(p_email)','guide_due(p_limit,p_now)','guide_claim(p_id,p_now)',
+    'guide_done(p_id,p_send_key,p_outcome,p_message_id,p_now)','guide_confirm(p_token,p_now)','guide_unsubscribe(p_email,p_at,p_now)','cal_names_invites(p_version)',
+    'mail_due_at(p_status,p_attempts,p_asked_again,p_claimed_at,p_created_at)'] loop
+    assert (select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = split_part(want, '(', 1)
+            and proname || '(' || array_to_string(proargnames[1:pronargs], ',') || ')' = want) = 1, want;
+    assert (select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = split_part(want, '(', 1)) = 1, 'one version of ' || want;
+  end loop;
+  foreach f in array array['anon','authenticated'] loop
+    execute 'set local role ' || f;
+    foreach want in array array['select * from public.cal_events','insert into public.cal_state default values','update public.cal_issues set status = ''sent''',
+      'delete from public.cal_outbox','select * from public.cal_counts','select public.cal_submit(''{}'')','select public.cal_decide(gen_random_uuid(), 1, ''approve'')',
+      'select public.guide_claim(gen_random_uuid())','select public.net_remove_contact(''x@example.test'')','select public.cal_watch()'] loop
+      begin execute want; assert false, f || ' could ' || want;
+      exception when insufficient_privilege then null; end;
+    end loop;
+    set local role service_role;
+  end loop;
+end $$;
+rollback;

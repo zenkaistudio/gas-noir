@@ -836,3 +836,54 @@ create or replace function public.cal_numbers(p_now timestamptz default now()) r
 revoke all on function public.cal_list(date, date, text, timestamptz), public.cal_count(text, uuid), public.cal_numbers(timestamptz) from public, anon, authenticated;
 grant execute on function public.cal_list(date, date, text, timestamptz), public.cal_count(text, uuid) to anon, authenticated, service_role;
 grant execute on function public.cal_numbers(timestamptz) to service_role;
+
+-- ---------- the watcher and the health check ----------
+-- The month whose email should have been dealt with by now (Thursday noon) and isn't. Null when all is well.
+create or replace function public.cal_month_late(p_now timestamptz) returns date language sql stable set search_path = '' as $$
+  select m from public.cal_month_now(p_now) m cross join public.cal_month_dates(m) d left join public.cal_issues i on i.month = m
+  where p_now >= d.send + interval '2 hours' and case when i.month is null then p_now < d.skip else i.status not in ('sent','stopped','skipped') end $$;
+
+-- Runs hourly from the database itself, so it still works when the scheduler or the function doesn't. One alert a day for each problem.
+-- The first comes at once. Its day starts at 9 AM, so the next ones don't go off just after midnight. Before the first run ever there's nothing to watch.
+create or replace function public.cal_watch(p_now timestamptz default now()) returns void language plpgsql set search_path = '' as $$
+declare s public.cal_state; i public.cal_issues; m date := public.cal_month_late(p_now); v_day date := public.cal_day(p_now - interval '9 hours');
+begin
+  select * into s from public.cal_state;
+  if s.last_tick_at is null then return; end if;
+  if s.last_tick_at < p_now - interval '1 hour' then              -- this is why the month is late too, so one alert is enough
+    perform public.cal_alert('tick:' || v_day, 'The events calendar stopped running. The last run was '
+      || to_char(s.last_tick_at at time zone 'America/Toronto', 'FMMonth FMDD at FMHH12:MI AM') || '. No emails go out until it runs again.', p_now);
+  elsif m is not null then
+    select * into i from public.cal_issues where month = m;
+    perform public.cal_alert('month:' || v_day, 'The monthly events email for ' || to_char(m, 'FMMonth') || case
+      when p_now >= (public.cal_month_dates(m)).skip and i.status <> 'sending' then ' didn''t finish in time, so this month is closed. Nothing to press.'
+        || case when i.campaign_id is null then '' else ' Some people may have it.' end
+      else ' isn''t out yet. It''s ' || coalesce(i.status, 'missing') || '. ' || case
+        when i.status = 'sending' and s.email_on then 'Brevo hasn''t finished it. Nothing to press, we keep asking.'
+        when i.hold_reason = 'stopped_there' then 'Brevo stopped it, so some people may not have it yet. Open Brevo, find "GND events ' || to_char(m, 'YYYY-MM')
+          || '" under suspended campaigns, and press Resume. It then only goes to people who didn''t get it. The review page notices by itself. If Brevo won''t resume it, press Stop on the review page.'
+        when i.hold_reason = 'gone' then 'It was deleted inside Brevo, so nobody can say who got it, and we don''t send another one. Press Stop on the review page to end these alerts.'
+        when not s.email_on then 'Its switch is off, so it only goes out if Brevo has it already.'
+        else 'Send it or stop it from the review link in the preview email.' end end, p_now);
+  end if;
+end $$;
+
+-- Four numbers for the daily health check on Jerome's Mac. Same token as gnd_requests_feed. Failed emails count for a week.
+create or replace function public.cal_feed(p_token text, p_now timestamptz default now()) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_token is null or not exists (select 1 from public.ops_tokens where name = 'gnd_request_alert' and revoked_at is null
+                                    and token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')) then
+    raise exception 'unauthorized' using errcode = '28000';
+  end if;
+  return jsonb_build_object(
+    'tick_minutes',  (select floor(extract(epoch from p_now - last_tick_at) / 60)::int from public.cal_state),
+    'waiting_48h',   (select count(*) from public.cal_events where status = 'pending' and created_at <= p_now - interval '48 hours'),
+    'failed_emails', (select count(*) from public.cal_outbox where status = 'failed' and claimed_at > p_now - interval '7 days')
+                   + (select count(*) from public.cap_signups where guide_status = 'failed' and guide_claimed_at > p_now - interval '7 days'),
+    'month_late',    public.cal_month_late(p_now) is not null);
+end $$;
+
+revoke all on function public.cal_month_late(timestamptz), public.cal_watch(timestamptz), public.cal_feed(text, timestamptz) from public, anon, authenticated;
+grant execute on function public.cal_month_late(timestamptz), public.cal_watch(timestamptz) to service_role;
+grant execute on function public.cal_feed(text, timestamptz) to anon, authenticated, service_role;
