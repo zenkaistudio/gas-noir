@@ -6,7 +6,7 @@ create function pg_temp.signup(addr text, st text default 'pending') returns uui
 create function pg_temp.claims(p uuid) returns int language sql as $$ select count(*)::int from public.guide_claim(p) $$;
 
 do $$
-declare a uuid; b uuid; i int;
+declare a uuid; b uuid; i int; waits interval[] := array['10 minutes','1 hour','6 hours','24 hours']::interval[];
 begin
   -- one claim, and a row being sent can't be taken again
   a := pg_temp.signup('one@example.test');
@@ -14,10 +14,20 @@ begin
   assert pg_temp.claims(a) = 0, 'row already being sent';
   assert (select guide_status = 'sending' and guide_attempts = 1 from cap_signups where id = a), 'claim recorded';
 
-  -- a send that died is taken again after 10 minutes, and stops at 5 tries
+  -- a send that died is asked again after 10 minutes, same key, and that isn't a new try
   update cap_signups set guide_claimed_at = now() - interval '11 minutes' where id = a;
   assert pg_temp.claims(a) = 1, 'stale claim retried';
-  update cap_signups set guide_attempts = 5, guide_status = 'pending' where id = a;
+  assert (select guide_attempts = 1 and guide_asked_again from cap_signups where id = a), 'still the first try';
+  -- a refused one waits longer each time: 10 minutes, 1 hour, 6 hours, 24 hours, then it stops
+  for i in 1..4 loop
+    update cap_signups set guide_status = 'pending', guide_asked_again = false, guide_attempts = i,
+      guide_claimed_at = now() - waits[i] + interval '1 minute' where id = a;
+    assert pg_temp.claims(a) = 0, 'too early after try ' || i;
+    update cap_signups set guide_claimed_at = now() - waits[i] where id = a;
+    assert pg_temp.claims(a) = 1, 'due after try ' || i;
+  end loop;
+  assert (select guide_attempts = 5 from cap_signups where id = a), 'the fifth try';
+  update cap_signups set guide_status = 'pending', guide_claimed_at = now() - interval '9 days' where id = a;
   assert pg_temp.claims(a) = 0, 'stops at 5';
 
   -- sent, plain list sign-ups and unsubscribed people are never taken
@@ -49,8 +59,8 @@ begin
   assert has_table_privilege('service_role', 'cap_signups', 'select') and has_table_privilege('service_role', 'cap_signups', 'insert')
      and has_table_privilege('service_role', 'cap_signups', 'update'), 'function can write';
   assert not has_table_privilege('anon', 'cap_signups', 'select,insert,update,delete'), 'anon table';
-  assert not has_function_privilege('anon', 'guide_claim(uuid)', 'execute'), 'anon claim';
-  assert has_function_privilege('service_role', 'guide_claim(uuid)', 'execute'), 'function can claim';
+  assert not has_function_privilege('anon', 'guide_claim(uuid,timestamptz)', 'execute'), 'anon claim';
+  assert has_function_privilege('service_role', 'guide_claim(uuid,timestamptz)', 'execute'), 'function can claim';
   assert (select public from storage.buckets where id = 'guides') = false, 'pdf folder is private';
 end $$;
 select 'guide database rules: all passed' as result;

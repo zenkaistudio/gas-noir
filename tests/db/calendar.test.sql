@@ -350,3 +350,155 @@ begin
   assert pg_temp.letter('decision:' || v || ':approved') = 'sent', 'the same yes never goes twice';
 end $$;
 rollback;
+
+-- ---------- sign-up emails, confirming, unsubscribing ----------
+-- A sign-up the way capture saves it. Gives back its id. The code in its emailed link is md5(id).
+create function pg_temp.signup(addr text, at timestamptz, src text default 'events-calendar', version text default 'gnd-events-2027-01-v1-draft', state text default 'pending')
+returns uuid language sql as $$
+  insert into public.cap_signups (client_id, site, email, consent_text, consent_version, consented_at, source, page, guide_status, created_at)
+  values (gen_random_uuid(), 'gasnoir.digital', addr, 'Test wording for the calendar.', version, at, src, '/events/', state, at) returning id $$;
+create function pg_temp.press(p uuid, at timestamptz) returns text language plpgsql as $$
+begin
+  update public.cap_signups set guide_token = md5(id::text)::uuid where id = p;
+  return public.guide_confirm(md5(p::text)::uuid, at)->>'state';
+end $$;
+
+begin;
+do $$
+declare
+  t0 timestamptz := '2027-01-12 15:00+00'; t timestamptz := t0; v uuid; w uuid; r cap_signups; key uuid; i int; s text;
+  waits interval[] := array['10 minutes','1 hour','6 hours','24 hours']::interval[];
+begin
+  -- D9, the sign-up side: refused every time
+  v := pg_temp.signup('d9@example.test', t0);
+  for i in 1..5 loop
+    if i > 1 then t := t + waits[i - 1]; end if;
+    assert not exists (select 1 from guide_claim(v, t - interval '1 second')), 'too early for try ' || i;
+    assert (select id from guide_due(25, t)) = v, 'due for try ' || i;
+    select * into r from guide_claim(v, t);
+    assert r.guide_attempts = i and r.guide_send_key is distinct from key, 'try ' || i;
+    key := r.guide_send_key;
+    s := guide_done(v, key, 'refused', null, t);
+    assert s = case when i < 5 then 'pending' else 'failed' end, 'after try ' || i || ': ' || s;
+  end loop;
+  assert (select message from gnd_site_requests) = 'The confirm email to d9@example.test failed after 5 tries. They signed up on /events/ and never got it.', 'named right';
+
+  -- F20: no answer on the fifth try. One extra ask, then closed as failed. An answer in time counts
+  v := pg_temp.signup('lost@example.test', t0, 'free-guide');
+  update cap_signups set guide_status = 'sending', guide_attempts = 5, guide_claimed_at = t0 where id = v returning guide_send_key into key;
+  select * into r from guide_claim(v, t0 + interval '10 minutes');
+  assert r.guide_attempts = 5 and r.guide_asked_again and r.guide_send_key = key, 'the extra ask';
+  assert (select id from guide_due(25, t0 + interval '20 minutes')) = v and not exists (select 1 from guide_claim(v, t0 + interval '20 minutes')), 'no answer again';
+  assert (select guide_status from cap_signups where id = v) = 'failed', 'closed as failed';
+  assert exists (select 1 from gnd_site_requests where message like 'The guide email to lost@example.test failed%'), 'and Jerome knows';
+  update cap_signups set guide_status = 'sending' where id = v;
+  assert guide_done(v, gen_random_uuid(), 'sent', '<m0>', t0) = 'sending', 'an answer to an older key changes nothing';
+  assert guide_done(v, key, 'sent', '<m1>', t0) = 'sent', 'the answer came after all';
+  assert (select guide_message_id = '<m1>' and guide_sent_at = t0 from cap_signups where id = v), 'recorded';
+end $$;
+rollback;
+
+begin;
+do $$
+declare t0 timestamptz := '2027-01-12 15:00+00'; ids uuid[]; v uuid; w uuid; i int;
+begin
+  -- 3 a day per person. The next confirm email waits for tomorrow, but only one waits. A guide email closes, as today
+  for i in 1..3 loop assert exists (select 1 from guide_claim(pg_temp.signup('Same@example.test', t0), t0)), 'email ' || i; end loop;
+  v := pg_temp.signup('same@example.test', t0); w := pg_temp.signup('same+2@example.test', t0);
+  assert not exists (select 1 from guide_claim(w, t0)) and not exists (select 1 from guide_claim(v, t0)), 'over the limit';
+  assert (select array_agg(guide_status order by guide_status) from cap_signups where id in (v, w)) = array['none','pending'], 'one of the two waits';
+  w := pg_temp.signup('same@example.test', t0, 'free-guide');
+  assert not exists (select 1 from guide_claim(w, t0)), 'guide over the limit';
+  assert (select guide_status from cap_signups where id = w) = 'none', 'closed';
+  assert (select guide_status from cap_signups where id = v) = 'pending', 'the one that waits still waits';
+  assert exists (select 1 from guide_claim(v, t0 + interval '24 hours')), 'and goes the next day';
+
+  -- confirmed with another one in the meantime: the one that waits is closed. One with other words still goes
+  v := pg_temp.signup('in@example.test', t0); w := pg_temp.signup('in@example.test', t0, 'blog', 'gnd-list-2026-12-v1-draft');
+  assert pg_temp.press(pg_temp.signup('In@example.test', t0, state => 'sent'), t0 + interval '5 minutes') = 'confirmed', 'they are in';
+  assert not exists (select 1 from guide_claim(v, t0 + interval '24 hours')), 'no second confirm email';
+  assert (select guide_status from cap_signups where id = v) = 'none', 'closed, so it is not asked about again';
+  assert exists (select 1 from guide_claim(w, t0 + interval '24 hours')), 'they said yes to something else there';
+
+  -- D9: 30 people who had their 3 today don't block a new sign-up
+  insert into cap_signups (client_id, site, email, consent_text, consent_version, consented_at, source, page, guide_status, guide_claimed_at, created_at)
+    select gen_random_uuid(), 'gasnoir.digital', 'full' || n || '@example.test', 'Test wording for the calendar.', 'test', t0, 'events-calendar', '/events/',
+           case when k <= 3 then 'sent' else 'pending' end, case when k <= 3 then t0 end, t0 - interval '1 hour' from generate_series(1, 30) n, generate_series(1, 4) k;
+  v := pg_temp.signup('new@example.test', t0);
+  assert (select array_agg(id) from guide_due(25, t0)) = array[v], 'only the new one is due';
+  assert (select count(*) from guide_due(25, t0 + interval '25 hours')) = 25, 'the rest come back tomorrow';
+end $$;
+rollback;
+
+begin;
+do $$
+declare
+  jan timestamptz := '2027-01-12 15:00+00'; feb timestamptz := '2027-02-10 15:00+00'; mar timestamptz := '2027-03-01 15:00+00';
+  a uuid; b uuid; r cap_signups; before jsonb; why text;
+begin
+  -- F16: what each kind of link says
+  assert guide_confirm(gen_random_uuid(), jan) = '{"state":"unknown","row":null}', 'unknown';
+  a := pg_temp.signup('f16@example.test', jan);
+  assert pg_temp.press(a, jan + interval '1 hour') = 'confirmed' and pg_temp.press(a, jan + interval '2 hours') = 'already', 'confirmed, then already';
+  select * into r from cap_signups where id = a;
+  assert r.doi_confirmed_at = jan + interval '1 hour' and r.sync_status = 'pending', 'the first press counts';
+  assert guide_confirm(r.guide_token, jan)->'row' = to_jsonb(r), 'the row comes along';
+
+  -- F5: leaving before confirming is recorded, with the time they left. F27: the old link then changes nothing, on either side
+  a := pg_temp.signup('f5@example.test', jan, 'free-guide');
+  assert guide_unsubscribe(' F5@Example.test ', feb, mar) = '{"newer":false}', 'left';
+  assert (select unsubscribed_at from cap_signups where id = a) = feb and net_last_opt_out('f5@example.test') = feb, 'both sides know when';
+  assert not exists (select 1 from guide_due(25, mar) where id = a), 'no more emails to them';
+  perform pg_temp.press(a, mar);
+  select to_jsonb(c) into before from cap_signups c where id = a;
+  assert pg_temp.press(a, mar) = 'old', 'old link';
+  assert (select to_jsonb(c) from cap_signups c where id = a) = before and before->>'doi_confirmed_at' is null, 'nothing changed here';
+  assert net_last_opt_out('f5@example.test') = feb, 'nor on the list';
+  -- the same when they left on the contact list's side and we haven't copied it over yet
+  a := pg_temp.signup('f27@example.test', jan);
+  perform net_opt_out('f27@example.test', feb, 'test');
+  assert pg_temp.press(a, mar) = 'old' and net_last_opt_out('f27@example.test') = feb, 'left on the other side';
+  -- a sign-up made since then does lift it
+  b := pg_temp.signup('f27@example.test', mar);
+  assert pg_temp.press(b, mar + interval '1 hour') = 'confirmed', 'came back';
+  assert net_last_opt_out('f27@example.test') is null, 'and the block is gone';
+  -- after a spam complaint or a bounce it doesn't. Nothing changes, and the page can say so
+  foreach why in array array['complained','bounced'] loop
+    a := pg_temp.signup(why || '@example.test', jan);
+    assert pg_temp.press(a, jan) = 'confirmed', 'in';
+    perform net_suppress('email', why || '@example.test', why, 'test', feb);
+    b := pg_temp.signup(initcap(why) || '@example.test', mar);
+    assert pg_temp.press(b, mar) = 'blocked' and pg_temp.press(a, mar) = 'blocked', why || ': blocked, whichever link';
+    assert (select doi_confirmed_at is null and sync_status = 'held' from cap_signups where id = b), 'not in';
+    assert exists (select 1 from net_suppressions where addr = why || '@example.test' and reason = why), 'still on the never-again list';
+  end loop;
+
+  -- F6: a late notice about February, after a newer sign-up was confirmed in March
+  a := pg_temp.signup('f6@example.test', jan); b := pg_temp.signup('f6@example.test', mar, 'free-guide', 'gnd-guide-2026-12-v1-draft');
+  perform pg_temp.press(a, jan); perform pg_temp.press(b, mar);
+  update cap_signups set sync_status = 'synced' where id in (a, b);
+  perform net_upsert_contact('{"full_name":"F6","email":"f6@example.test","tags":["food","gasnoir-list-email"],"source":"website"}');
+  assert guide_unsubscribe('f6@example.test', feb, mar + interval '1 day') = '{"newer":true}', 'newer: no Brevo block';
+  assert (select unsubscribed_at = feb and sync_status = 'held' from cap_signups where id = a), 'the old one is left, and held so the retry skips it';
+  assert (select unsubscribed_at is null and sync_status = 'synced' from cap_signups where id = b), 'the new one is untouched';
+  assert net_last_opt_out('f6@example.test') is null, 'nothing on the never-again list';
+  assert (select tags from net_contacts where email = 'f6@example.test') = array['food'], 'invites went with the old sign-up';
+  -- the same with a newer sign-up that does name invites
+  b := pg_temp.signup('f6@example.test', mar); perform pg_temp.press(b, mar);
+  update net_contacts set tags = array['gasnoir-list-email'] where email = 'f6@example.test';
+  assert guide_unsubscribe('f6@example.test', feb, mar + interval '2 days') = '{"newer":true}', 'told twice';
+  assert (select tags from net_contacts where email = 'f6@example.test') = array['gasnoir-list-email'], 'invites stay, they asked for them in March';
+  -- a newer one that isn't confirmed doesn't count
+  a := pg_temp.signup('f6b@example.test', jan); b := pg_temp.signup('f6b@example.test', mar);
+  assert guide_unsubscribe('f6b@example.test', feb, mar) = '{"newer":false}', 'not confirmed yet';
+  assert pg_temp.press(b, mar) = 'confirmed', 'but it still can be';
+  -- no time from Brevo means now, and a clock ahead of ours can't reach into the future
+  a := pg_temp.signup('f6c@example.test', jan);
+  perform guide_unsubscribe('f6c@example.test', null, feb); perform guide_unsubscribe('f6c@example.test', mar, feb);
+  assert net_last_opt_out('f6c@example.test') = feb, 'now, at the latest';
+  -- gasnoir.ca keeps its own list
+  update cap_signups set unsubscribed_at = null, site = 'gasnoir.ca' where id = a;
+  perform guide_unsubscribe('f6c@example.test', feb, feb);
+  assert (select unsubscribed_at from cap_signups where id = a) is null, 'the other site is untouched';
+end $$;
+rollback;

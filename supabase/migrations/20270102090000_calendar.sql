@@ -401,3 +401,142 @@ revoke all on function public.mail_due_at(text, int, boolean, timestamptz, times
 grant execute on function public.mail_due_at(text, int, boolean, timestamptz, timestamptz), public.cal_outbox_due(int, timestamptz),
   public.cal_outbox_failed(public.cal_outbox, timestamptz), public.cal_outbox_claim(uuid, timestamptz),
   public.cal_outbox_done(uuid, uuid, text, timestamptz), public.cal_outbox_again(uuid) to service_role;
+
+-- ---------- sign-up emails: the guide, and "Confirm your email" ----------
+create index if not exists cap_signups_email_idx on public.cap_signups (lower(email));
+
+-- ada+1@ is ada@
+create or replace function public.guide_person(p_email text) returns text language sql immutable set search_path = '' as $$
+  select regexp_replace(lower(p_email), '\+[^@]*@', '@') $$;
+
+-- Has this person had 3 emails from us today?
+create or replace function public.guide_day_full(r public.cap_signups, p_now timestamptz) returns boolean language sql stable set search_path = '' as $$
+  select count(*) >= 3 from public.cap_signups c
+  where c.site = r.site and c.id <> r.id and c.guide_claimed_at > p_now - interval '24 hours' and public.guide_person(c.email) = public.guide_person(r.email) $$;
+
+-- What's due now, longest overdue first. People who had their 3 for today are left out, so they can't block the rest.
+create or replace function public.guide_due(p_limit int, p_now timestamptz default now()) returns setof public.cap_signups
+language sql stable set search_path = '' as $$
+  select r.* from public.cap_signups r,
+    public.mail_due_at(r.guide_status, r.guide_attempts, r.guide_asked_again, r.guide_claimed_at, r.created_at) due
+  where r.guide_status in ('pending','sending') and r.unsubscribed_at is null and due <= p_now and not public.guide_day_full(r, p_now)
+  order by due limit p_limit $$;
+
+create or replace function public.guide_failed(r public.cap_signups, p_now timestamptz) returns void language sql set search_path = '' as $$
+  select public.cal_alert('failed:signup:' || r.id || ':' || public.cal_day(p_now),
+    'The ' || case r.source when 'free-guide' then 'guide' else 'confirm' end || ' email to ' || r.email
+    || ' failed after 5 tries. They signed up on ' || r.page || ' and never got it.', p_now) $$;
+
+-- Takes one email for sending, or gives nothing. Replaces the version in cap_signups: same limits (3 a day per person, 250 a day
+-- in total, Brevo's free plan stops at 300), new waits from mail_due_at. Over the person's limit, a guide row closes as before.
+-- A confirm row waits for tomorrow, one per person, or they'd get one for every press. If they confirm with another one meanwhile, it closes.
+drop function if exists public.guide_claim(uuid);
+create or replace function public.guide_claim(p_id uuid, p_now timestamptz default now()) returns setof public.cap_signups
+language plpgsql set search_path = '' as $$
+declare r public.cap_signups; v_last boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('guide_claim'));         -- one claim at a time
+  select * into r from public.cap_signups where id = p_id;
+  if not found or r.unsubscribed_at is not null
+     or coalesce(public.mail_due_at(r.guide_status, r.guide_attempts, r.guide_asked_again, r.guide_claimed_at, r.created_at) > p_now, true) then
+    return;
+  end if;
+  if r.source <> 'free-guide' and exists (select 1 from public.cap_signups c where c.site = r.site and c.id <> r.id and lower(c.email) = lower(r.email)
+       and c.consent_version = r.consent_version and c.unsubscribed_at is null and c.doi_confirmed_at > r.created_at) then
+    update public.cap_signups set guide_status = 'none' where id = p_id;
+    return;
+  end if;
+  v_last := r.guide_status = 'sending' and not r.guide_asked_again;   -- no answer yet: the one extra ask, same key, same try
+  if not v_last then
+    if r.guide_attempts >= 5 then
+      update public.cap_signups set guide_status = 'failed' where id = p_id;
+      perform public.guide_failed(r, p_now);
+      return;
+    end if;
+    if public.guide_day_full(r, p_now) then
+      update public.cap_signups set guide_status = 'none' where id = p_id
+        and (source = 'free-guide' or exists (select 1 from public.cap_signups c
+             where c.site = r.site and c.id <> r.id and c.source <> 'free-guide' and c.guide_status = 'pending' and c.unsubscribed_at is null
+               and public.guide_person(c.email) = public.guide_person(r.email)));
+      return;
+    end if;
+    if (select count(*) from public.cap_signups c where c.id <> r.id and c.guide_claimed_at > p_now - interval '24 hours') >= 250 then return; end if;
+  end if;
+  return query update public.cap_signups set guide_status = 'sending', guide_claimed_at = p_now, guide_asked_again = v_last,
+    guide_attempts = r.guide_attempts + case when v_last then 0 else 1 end where id = p_id returning *;
+end $$;
+
+-- What Brevo said: 'sent' or 'refused'. Same rules as cal_outbox_done.
+create or replace function public.guide_done(p_id uuid, p_send_key uuid, p_outcome text, p_message_id text default null, p_now timestamptz default now())
+returns text language plpgsql set search_path = '' as $$
+declare r public.cap_signups;
+begin
+  select * into r from public.cap_signups where id = p_id for update;
+  if r.guide_status is distinct from 'sending' or r.guide_send_key <> p_send_key then return r.guide_status; end if;
+  if p_outcome = 'sent' then
+    update public.cap_signups set guide_status = 'sent', guide_sent_at = p_now, guide_message_id = p_message_id where id = p_id;
+    return 'sent';
+  end if;
+  update public.cap_signups set guide_status = case when guide_attempts >= 5 then 'failed' else 'pending' end, guide_asked_again = false,
+    guide_send_key = gen_random_uuid() where id = p_id returning * into r;
+  if r.guide_status = 'failed' then perform public.guide_failed(r, p_now); end if;
+  return r.guide_status;
+end $$;
+
+-- ---------- confirming and unsubscribing ----------
+-- Both take the contact list's address lock first, so the two never cross.
+
+-- Does this wording name invites? Only the calendar's own does. Older wording says "news" or "event updates": not until the lawyer answers.
+create or replace function public.cal_names_invites(p_version text) returns boolean language sql immutable set search_path = '' as $$
+  select p_version is not distinct from 'gnd-events-2027-01-v1-draft' $$;
+
+-- They pressed the button. It counts only for a sign-up made after they last left, on either side. An old link changes nothing.
+-- Neither does any link of somebody who marked us as spam, or whose address bounced: we can't send to them, and the page says so.
+create or replace function public.guide_confirm(p_token uuid, p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path = '' as $$
+declare r public.cap_signups; v_state text;
+begin
+  select * into r from public.cap_signups where guide_token = p_token;
+  if not found then return '{"state":"unknown","row":null}'; end if;
+  perform pg_advisory_xact_lock(hashtext('net_addr:' || lower(r.email)));
+  select * into r from public.cap_signups where id = r.id for update;
+  if exists (select 1 from public.net_suppressions where channel = 'email' and addr = lower(r.email) and reason <> 'unsubscribed') then v_state := 'blocked';
+  elsif r.unsubscribed_at is not null or r.created_at <= public.net_last_opt_out(r.email) then v_state := 'old';
+  elsif r.doi_confirmed_at is not null then v_state := 'already';
+  else
+    v_state := 'confirmed';
+    update public.cap_signups set doi_confirmed_at = p_now, sync_status = 'pending' where id = r.id returning * into r;
+    perform public.net_lift_unsubscribe(r.email, r.created_at);
+  end if;
+  return jsonb_build_object('state', v_state, 'row', to_jsonb(r));
+end $$;
+
+-- They left, at p_at by Brevo's clock. Marks every sign-up made before that, confirmed or not. A newer confirmed one means
+-- they came back since: then the never-again list stays out of it, and the old rows are held so the retry doesn't block them in Brevo.
+create or replace function public.guide_unsubscribe(p_email text, p_at timestamptz default null, p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path = '' as $$
+declare v_email text := lower(btrim(p_email)); v_at timestamptz := least(coalesce(p_at, p_now), p_now); v_newer boolean; v_invites boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext('net_addr:' || v_email));
+  update public.cap_signups set unsubscribed_at = v_at
+    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is null and created_at < v_at;
+  select count(*) > 0, coalesce(bool_or(public.cal_names_invites(consent_version)), false) into v_newer, v_invites from public.cap_signups
+    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is null and doi_confirmed_at is not null;
+  if not v_newer then
+    perform public.net_opt_out(v_email, v_at, 'gasnoir.digital email');
+    return '{"newer":false}';
+  end if;
+  update public.cap_signups set sync_status = 'held'
+    where site = 'gasnoir.digital' and lower(email) = v_email and unsubscribed_at is not null and sync_status = 'synced';
+  if not v_invites then                                           -- the invite label came from a sign-up they've left
+    update public.net_contacts set tags = array_remove(tags, 'gasnoir-list-email'), used_form = true, updated_at = now() where email = v_email;
+  end if;
+  return '{"newer":true}';
+end $$;
+
+revoke all on function public.guide_person(text), public.guide_day_full(public.cap_signups, timestamptz), public.guide_due(int, timestamptz),
+  public.guide_failed(public.cap_signups, timestamptz), public.guide_claim(uuid, timestamptz), public.guide_done(uuid, uuid, text, text, timestamptz),
+  public.guide_confirm(uuid, timestamptz), public.guide_unsubscribe(text, timestamptz, timestamptz), public.cal_names_invites(text) from public, anon, authenticated;
+grant execute on function public.guide_person(text), public.guide_day_full(public.cap_signups, timestamptz), public.guide_due(int, timestamptz),
+  public.guide_failed(public.cap_signups, timestamptz), public.guide_claim(uuid, timestamptz), public.guide_done(uuid, uuid, text, text, timestamptz),
+  public.guide_confirm(uuid, timestamptz), public.guide_unsubscribe(text, timestamptz, timestamptz), public.cal_names_invites(text) to service_role;
