@@ -540,3 +540,108 @@ revoke all on function public.guide_person(text), public.guide_day_full(public.c
 grant execute on function public.guide_person(text), public.guide_day_full(public.cap_signups, timestamptz), public.guide_due(int, timestamptz),
   public.guide_failed(public.cap_signups, timestamptz), public.guide_claim(uuid, timestamptz), public.guide_done(uuid, uuid, text, text, timestamptz),
   public.guide_confirm(uuid, timestamptz), public.guide_unsubscribe(text, timestamptz, timestamptz), public.cal_names_invites(text) to service_role;
+
+-- ---------- the monthly email ----------
+-- The row for the month we're busy with. At preview time it makes the row and queues the preview together.
+-- After the 8th it only gives a month that isn't finished yet, so it can be closed.
+create or replace function public.cal_issue_plan(p_now timestamptz default now()) returns setof public.cal_issues
+language plpgsql set search_path = '' as $$
+declare m date := public.cal_month_now(p_now); v_open boolean := p_now < (public.cal_month_dates(m)).skip;
+begin
+  if v_open then
+    insert into public.cal_issues (month, created_at) values (m, p_now) on conflict do nothing;
+    if found then
+      insert into public.cal_outbox (ref, kind, month, created_at) values ('preview:' || to_char(m, 'YYYY-MM'), 'preview', m, p_now);
+    end if;
+  end if;
+  return query select * from public.cal_issues where month = m and (v_open or status not in ('sent','skipped'));
+end $$;
+
+-- One run at a time holds a month, for 10 minutes. After a refused try nobody gets it until that try's wait is over.
+create or replace function public.cal_issue_claim(p_month date, p_now timestamptz default now()) returns setof public.cal_issues
+language sql set search_path = '' as $$
+  update public.cal_issues set claim_key = gen_random_uuid(), claimed_at = p_now
+  where month = p_month and (claimed_at is null or claimed_at <= p_now - interval '10 minutes')
+    and (status <> 'sending' or attempts = 0 or coalesce(public.mail_due_at('pending', attempts, false, tried_at, null) <= p_now, true))
+  returning * $$;
+
+-- What a run may write down about its month. Fields that aren't there stay as they are. One campaign per month: once its number is saved,
+-- another one or none is refused, and nothing that came with it is saved. False means refused.
+create or replace function public.cal_issue_save(p_month date, p_set jsonb, p_now timestamptz) returns boolean
+language plpgsql set search_path = '' as $$
+declare n public.cal_issues;
+begin
+  select (jsonb_populate_record(i, p_set)).* into n from public.cal_issues i where month = p_month;
+  update public.cal_issues set hold_reason = n.hold_reason, campaign_id = n.campaign_id,
+    tried_at = case when n.attempts > attempts then p_now else tried_at end, attempts = n.attempts, asked_again = n.asked_again,
+    event_ids = n.event_ids, recipients = n.recipients
+  where month = p_month and (campaign_id is null or campaign_id = n.campaign_id);
+  return found;
+end $$;
+
+-- Saves that without moving the month. False: another run holds the month now, or that's not its campaign, so stop.
+create or replace function public.cal_issue_note(p_month date, p_claim uuid, p_set jsonb, p_now timestamptz default now()) returns boolean
+language plpgsql set search_path = '' as $$
+begin
+  perform 1 from public.cal_issues where month = p_month and claim_key = p_claim for update;
+  if not found then return false; end if;
+  return public.cal_issue_save(p_month, p_set, p_now);
+end $$;
+
+-- Events for the month's email: approved, starting that month, not over. Ours first, then by date.
+create or replace function public.cal_issue_events(p_month date, p_now timestamptz default now()) returns setof jsonb
+language sql stable set search_path = '' as $$
+  select public.cal_full(e, p_now) from public.cal_events e
+  where e.status = 'approved' and date_trunc('month', public.cal_day(e.starts_at)::timestamp) = p_month and public.cal_over_at(e) > p_now
+  order by e.is_ours desc, e.starts_at, e.title $$;
+
+-- Every move the spec allows, and when. Anything else gives null and changes nothing. Without a claim only Jerome's buttons work.
+-- The automatic send has all its rules here, so no mistake in the function can skip one: Thursday 10 AM, a preview at least
+-- 24 hours old, 8 events, and never the first one ever.
+create or replace function public.cal_issue_move(p_month date, p_to text, p_claim uuid default null, p_set jsonb default '{}', p_now timestamptz default now())
+returns jsonb language plpgsql set search_path = '' as $$
+declare r public.cal_issues; d record; v_ok boolean;
+begin
+  select * into d from public.cal_month_dates(p_month);
+  select * into r from public.cal_issues where month = p_month for update;
+  if not found or (case when p_claim is null then p_to not in ('approved','stopped') else r.claim_key is distinct from p_claim end) then return null; end if;
+  v_ok := case p_to
+    when 'previewed' then r.status = 'planned'
+    when 'approved'  then r.status in ('previewed','held','stopped') or (r.status = 'failed' and r.hold_reason = 'brevo')
+    when 'stopped'   then r.status in ('previewed','approved','held','failed')
+    when 'held'      then r.status = 'sending' or (r.status in ('planned','previewed') and p_now >= d.send)
+    when 'sending'   then (select email_on from public.cal_state) and p_now >= d.send and p_now < d.skip
+      and (r.status = 'approved' or (r.status = 'previewed' and r.previewed_at <= p_now - interval '24 hours'
+           and exists (select 1 from public.cal_issues where status = 'sent')
+           and (select count(*) from public.cal_issue_events(p_month, p_now)) >= 8))
+    when 'sent'      then r.status in ('sending','failed')
+    when 'failed'    then r.status = 'sending'
+    when 'skipped'   then p_now >= d.skip and r.status not in ('sent','skipped')
+      and not (r.status = 'sending' and r.campaign_id is not null)          -- Brevo may still be sending it
+  end;
+  if not coalesce(v_ok, false) then return null; end if;
+  if not public.cal_issue_save(p_month, p_set, p_now) then return null; end if;
+  update public.cal_issues set status = p_to,
+    hold_reason  = case when p_to in ('held','failed') then hold_reason end,
+    previewed_at = case when p_to = 'previewed' then p_now else previewed_at end,
+    decided_at   = case when p_to in ('approved','stopped') then p_now else decided_at end,
+    sent_at      = case when p_to = 'sent' then p_now end,
+    attempts     = case when p_to = 'approved' then 0 else attempts end,                -- his yes starts the tries over
+    asked_again  = asked_again and p_to <> 'approved'
+  where month = p_month returning * into r;
+  return to_jsonb(r);
+end $$;
+
+-- Opens the calendar, once the first email has passed its checks. Only for the run that's sending it.
+create or replace function public.cal_open(p_month date, p_claim uuid) returns boolean language plpgsql set search_path = '' as $$
+begin
+  update public.cal_state set is_open = true where exists (select 1 from public.cal_issues where month = p_month and status = 'sending' and claim_key = p_claim);
+  return found;
+end $$;
+
+revoke all on function public.cal_issue_plan(timestamptz), public.cal_issue_claim(date, timestamptz), public.cal_issue_save(date, jsonb, timestamptz),
+  public.cal_issue_note(date, uuid, jsonb, timestamptz), public.cal_issue_events(date, timestamptz),
+  public.cal_issue_move(date, text, uuid, jsonb, timestamptz), public.cal_open(date, uuid) from public, anon, authenticated;
+grant execute on function public.cal_issue_plan(timestamptz), public.cal_issue_claim(date, timestamptz), public.cal_issue_save(date, jsonb, timestamptz),
+  public.cal_issue_note(date, uuid, jsonb, timestamptz), public.cal_issue_events(date, timestamptz),
+  public.cal_issue_move(date, text, uuid, jsonb, timestamptz), public.cal_open(date, uuid) to service_role;

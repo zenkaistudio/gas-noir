@@ -502,3 +502,143 @@ begin
   assert (select unsubscribed_at from cap_signups where id = a) is null, 'the other site is untouched';
 end $$;
 rollback;
+
+-- ---------- the monthly email ----------
+begin;
+do $$
+declare
+  m date := '2027-03-01'; tue timestamptz := '2027-02-23 15:00+00'; thu timestamptz := '2027-02-25 15:00+00'; eighth timestamptz := '2027-03-08 05:00+00';
+  i cal_issues; j cal_issues; r jsonb; bad jsonb; o cal_outbox; st text; go text; ok boolean; v uuid; k uuid;
+  all_states text[] := array['planned','previewed','approved','held','stopped','sending','sent','failed','skipped'];
+  -- the spec's table of states, at Thursday 10 AM with every condition met
+  moves jsonb := '{"planned":["previewed","held"], "previewed":["approved","stopped","sending","held"], "approved":["stopped","sending"],
+    "held":["approved","stopped"], "stopped":["approved"], "failed":["approved","stopped","sent"], "sending":["sent","held","failed"], "sent":[], "skipped":[]}';
+begin
+  update cal_state set submit_on = true, email_on = true;
+
+  -- the row and its preview are made together, at preview time or the first run after it (F31)
+  assert not exists (select 1 from cal_issue_plan('2027-01-20 15:00+00')), 'nothing between the 8th and the preview';
+  assert not exists (select 1 from cal_issue_plan(tue - interval '1 second')), 'not a second early';
+  select * into i from cal_issue_plan(thu + interval '3 hours');
+  assert i.month = m and i.status = 'planned', 'a missed Tuesday is caught up';
+  select * into j from cal_issue_plan(thu + interval '4 hours');
+  assert j = i and (select array_agg(ref) from cal_outbox) = array['preview:2027-03'], 'one row, one preview';
+  assert cal_issue_move(m, 'held', gen_random_uuid(), '{"hold_reason":"no_preview"}', thu) is null, 'a made-up claim on a month nobody holds';
+
+  -- D6: every state against every state
+  insert into cal_issues (month, status) values ('2027-02-01', 'sent');
+  for n in 1..8 loop
+    v := pg_temp.submit(jsonb_build_object('date', '2027-03-1' || n, 'email', 'm' || n || '@example.test')); perform pg_temp.act(v, 'approve');
+  end loop;
+  select * into i from cal_issue_claim(m, thu);
+  foreach st in array all_states loop
+    foreach go in array all_states || 'nonsense'::text loop
+      update cal_issues set status = st, hold_reason = case when st in ('held','failed') then 'brevo' end, previewed_at = tue, campaign_id = null where month = m;
+      r := cal_issue_move(m, go, i.claim_key, '{"hold_reason":"brevo"}', thu);
+      assert (r is not null) = (moves->st ? go), st || ' to ' || go;
+      assert (select status from cal_issues where month = m) = case when moves->st ? go then go else st end, st || ' to ' || go || ' saved';
+      -- the 8th closes anything that isn't sent (F13)
+      update cal_issues set status = st, hold_reason = case when st = 'held' then 'brevo' end where month = m;
+      assert (cal_issue_move(m, 'skipped', i.claim_key, '{}', eighth - interval '1 second')) is null, 'too early to skip';
+      assert (cal_issue_move(m, 'skipped', i.claim_key, '{}', eighth) is not null) = (st not in ('sent','skipped')), 'skipping ' || st;
+    end loop;
+  end loop;
+  update cal_issues set status = 'sending', campaign_id = 7 where month = m;
+  assert cal_issue_move(m, 'skipped', i.claim_key, '{}', eighth) is null, 'not while Brevo has it';
+  assert (select status from cal_issue_plan(eighth)) = 'sending', 'so it keeps being checked';
+  perform cal_issue_move(m, 'failed', i.claim_key, '{"hold_reason":"brevo"}', eighth);
+  assert cal_issue_move(m, 'skipped', i.claim_key, '{}', eighth) is not null, 'until it fails';
+  assert not exists (select 1 from cal_issue_plan(eighth)), 'then the month is closed';
+
+  -- the automatic send: each missing condition stops it. His yes covers the preview's age, the 8 events and the first time ever
+  update cal_issues set status = 'previewed', previewed_at = tue, campaign_id = null where month = m;
+  assert cal_issue_move(m, 'sending', i.claim_key, '{}', thu - interval '1 second') is null, 'Thursday 10 AM, not before';
+  update cal_state set email_on = false;
+  assert cal_issue_move(m, 'sending', i.claim_key, '{}', thu) is null, 'email_on is off';
+  update cal_state set email_on = true;
+  update cal_issues set previewed_at = thu - interval '23 hours' where month = m;
+  assert cal_issue_move(m, 'sending', i.claim_key, '{}', thu) is null, 'preview under 24 hours old';
+  update cal_issues set previewed_at = tue where month = m;
+  delete from cal_issues where month = '2027-02-01';
+  assert cal_issue_move(m, 'sending', i.claim_key, '{}', thu) is null, 'the first ever needs his yes';
+  insert into cal_issues (month, status) values ('2027-02-01', 'sent');
+  perform pg_temp.act(v, 'cancel');
+  assert cal_issue_move(m, 'sending', i.claim_key, '{}', thu) is null, '7 events';
+  update cal_issues set status = 'approved' where month = m;
+  delete from cal_issues where month = '2027-02-01';
+  assert cal_issue_move(m, 'sending', i.claim_key, '{}', thu)->>'status' = 'sending', '7 with his yes goes';
+
+  -- F21: held can be stopped, failed can turn out sent. Try again starts the tries over, but only when Brevo said no or nothing
+  update cal_issues set status = 'held', hold_reason = 'few_events' where month = m;
+  assert cal_issue_move(m, 'stopped', null, '{}', thu)->>'hold_reason' is null, 'held, then stopped';
+  foreach go in array array['stopped_there','gone'] loop
+    update cal_issues set status = 'failed', hold_reason = go, attempts = 5 where month = m;
+    assert cal_issue_move(m, 'approved', null, '{}', thu) is null, go || ': no Try again';
+  end loop;
+  assert cal_issue_move(m, 'sent', i.claim_key, '{}', thu)->>'sent_at' is not null, 'finished inside Brevo';
+  update cal_issues set status = 'failed', hold_reason = 'brevo', attempts = 5 where month = m;
+  r := cal_issue_move(m, 'approved', null, '{}', thu);
+  assert r->>'attempts' = '0' and r->>'hold_reason' is null, 'try again';
+
+  -- F11: one campaign per month. Its number is saved once. Another one, or none, is refused, and nothing that came with it is saved
+  update cal_issues set status = 'sending' where month = m;
+  assert cal_issue_note(m, i.claim_key, '{"campaign_id":7}', thu) and cal_issue_note(m, i.claim_key, '{"campaign_id":7,"recipients":40}', thu), 'the same one again is fine';
+  foreach bad in array array['{"campaign_id":8,"recipients":1}', '{"campaign_id":null,"recipients":1}']::jsonb[] loop
+    assert not cal_issue_note(m, i.claim_key, bad, thu), 'refused: ' || bad;
+    foreach go in array array['sent','held','failed'] loop assert cal_issue_move(m, go, i.claim_key, bad || '{"hold_reason":"brevo"}', thu) is null, go || ' with ' || bad; end loop;
+  end loop;
+  foreach go in array array['failed','stopped','approved','sending','held','approved','sending','sent'] loop
+    r := cal_issue_move(m, go, case when go not in ('stopped','approved') then i.claim_key end, '{"hold_reason":"brevo"}', thu);
+    assert r->>'campaign_id' = '7' and r->>'recipients' = '40', 'still the same one when ' || go;
+  end loop;
+
+  -- his buttons work without a claim, a run's moves don't
+  update cal_issues set status = 'previewed', campaign_id = null where month = m;
+  foreach go in array array['sending','held','sent','failed','skipped'] loop assert cal_issue_move(m, go, null, '{"hold_reason":"brevo"}', thu) is null, go || ' without a claim'; end loop;
+  assert cal_issue_move('2031-01-01', 'approved', null, '{}', thu) is null, 'no such month';
+
+  -- D7, one session: ten minutes each, and a run that lost the month can't write or move anything
+  select * into i from cal_issue_claim(m, thu + interval '1 hour');
+  assert not exists (select 1 from cal_issue_claim(m, thu + interval '69 minutes')), 'held for ten minutes';
+  select * into j from cal_issue_claim(m, thu + interval '70 minutes');
+  assert j.claim_key <> i.claim_key, 'then free';
+  assert not cal_issue_note(m, i.claim_key, '{"campaign_id":9}', thu) and cal_issue_move(m, 'held', i.claim_key, '{"hold_reason":"first"}', thu) is null, 'the old run is out';
+  assert cal_issue_note(m, j.claim_key, jsonb_build_object('campaign_id', 9, 'recipients', 40, 'event_ids', array[v], 'status', 'sent'), thu), 'the new one writes';
+  select * into i from cal_issues where month = m;
+  assert i.campaign_id = 9 and i.recipients = 40 and i.event_ids = array[v] and i.status = 'previewed', 'saved, and the status only moves by moving';
+
+  -- after a refused try nobody gets the month until that try's wait is over
+  update cal_issues set status = 'sending' where month = m;
+  perform cal_issue_note(m, j.claim_key, '{"attempts":2}', thu + interval '2 hours');
+  assert not exists (select 1 from cal_issue_claim(m, thu + interval '179 minutes')), 'one hour after the second try';
+  assert exists (select 1 from cal_issue_claim(m, thu + interval '3 hours')), 'then again';
+
+  -- F7, the switch: the calendar opens only for the run that's sending
+  select claim_key into k from cal_issues where month = m;
+  assert not cal_open(m, gen_random_uuid()), 'not without the claim';
+  update cal_issues set status = 'held', hold_reason = 'no_people' where month = m;
+  assert not cal_open(m, k) and not (select is_open from cal_state), 'not when a check holds it';
+  update cal_issues set status = 'sending' where month = m;
+  assert cal_open(m, k), 'opens';
+  assert (select is_open from cal_state), 'it is open';
+end $$;
+rollback;
+
+begin;
+do $$
+declare a uuid; b uuid; c uuid; x uuid;
+begin
+  -- what goes in the email: that Toronto month, approved, not over, ours first, then by date
+  update cal_state set submit_on = true;
+  a := pg_temp.submit('{"title":"Last night of February","date":"2027-02-28","start":"23:30"}');
+  b := pg_temp.submit('{"title":"Late in March","date":"2027-03-31","start":"23:30"}');
+  c := pg_temp.submit('{"title":"Early March","date":"2027-03-02"}');
+  foreach x in array array[a, b, c] loop perform pg_temp.act(x, 'approve'); end loop;
+  assert (select array_agg(e->>'title') from cal_issue_events('2027-03-01', '2027-02-25 15:00+00') e) = array['Early March','Late in March'], 'by date';
+  perform pg_temp.act(b, 'edit', '{"fields":{"ours":true}}');
+  assert (select array_agg(e->>'title') from cal_issue_events('2027-03-01', '2027-02-25 15:00+00') e) = array['Late in March','Early March'], 'ours first';
+  assert (select count(*) from cal_issue_events('2027-03-01', '2027-03-03 15:00+00')) = 1, 'not the ones that are over';
+  perform pg_temp.act(c, 'cancel');
+  assert (select count(*) from cal_issue_events('2027-03-01', '2027-02-25 15:00+00')) = 1, 'F9: a cancelled event is out';
+end $$;
+rollback;

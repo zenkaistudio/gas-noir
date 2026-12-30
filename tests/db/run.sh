@@ -61,3 +61,12 @@ wait
 got=$(q -c "select (select status || ' ' || rev from cal_events where id = '$id') || ' ' || count(*) from cal_outbox where event_id = '$id' and kind = 'yes'")
 [ "$second, $got" = "already, approved 2 1" ] || { echo "D5: $second, $got"; exit 1; }
 echo "D5: two approvals at once, one decision, one email"
+
+# D7: two runs reach for the same month. One gets it
+q -c "insert into cal_issues (month) values ('2027-03-01')"
+q -c "begin; select count(*) from cal_issue_claim('2027-03-01'); select pg_sleep(2); commit" > /dev/null &
+sleep 1
+second=$(q -c "select count(*) from cal_issue_claim('2027-03-01')")
+wait
+[ "$second" = 0 ] || { echo "D7: both runs got the month"; exit 1; }
+echo "D7: two runs at once, one got the month"
