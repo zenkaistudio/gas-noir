@@ -184,3 +184,72 @@ test('B5 submit: the email link holds everything they typed', () => {
   const body = decodeURIComponent(S.mailLink({ title: 'First Cut & more', date: '2027-02-25', start: '19:00', end: '', venue: 'Room 2', area: 'Parkdale', views: ['creative', 'culture'], price: 'from', amount: '10', blurb: 'Six films.', age: '19+', ticket_url: '', handle: '@first', name: 'Ada', email: 'ada@example.test', help: ['promo'] }));
   for (const want of ['mailto:jerome.gasnoirdigital@gmail.com', 'First Cut & more', '2027-02-25', '19:00', 'Room 2', 'Parkdale', 'Creatives + business owners, Black + Caribbean Toronto', 'From $10', 'Six films.', '19+', '@first', 'ada@example.test', 'promo']) assert.ok(body.includes(want), want);
 });
+
+// ---- the review page
+const R = require('../js/events-review.js');
+const CODE32 = 'abcdefghijklmnopqrstuvwxyz_-0123';
+
+test('B3 review page: the link opens one event or one month, and nothing else', () => {
+  assert.deepEqual(R.linkIn(`#e=${CODE}&t=${CODE32}`), { kind: 'event', id: CODE, code: CODE32 });
+  assert.deepEqual(R.linkIn(`#m=2027-02&t=${CODE32}`), { kind: 'issue', month: '2027-02', code: CODE32 });
+  for (const bad of ['', '#e=' + CODE, `#e=abc&t=${CODE32}`, `#m=2027-2&t=${CODE32}`, `#e=${CODE}&t=short`]) assert.equal(R.linkIn(bad), null, bad);
+});
+
+test('B3 review page: opening it only looks. Deciding and sending happen inside a click', () => {
+  const js = read('js/events-review.js'), click = js.slice(js.indexOf("addEventListener('click'"), js.indexOf('// ---- opening the link'));
+  assert.equal(js.split("'decide'").length - 1, 1);
+  assert.equal(js.split("'issue', {").length - 1, 1);
+  for (const route of ['decide', 'issue']) assert.ok(click.includes(`await call('${route}', {`), route);
+  assert.doesNotMatch(js, /requestSubmit|\.submit\(|\.click\(/);
+});
+
+test('review page: an event fills its form with what it has, in Toronto time', () => {
+  const e = { title: 'First Cut', starts_at: '2027-02-26T00:00:00+00:00', ends_at: null, venue: null, area: 'Parkdale', creative: true, culture: false, free: false, price: 10, price_exact: false, blurb: null, age: '19+', ticket_url: null, handle: 'first', ours: true };
+  assert.deepEqual(R.pairs(e), [['title', 'First Cut'], ['date', '2027-02-25'], ['start', '19:00'], ['end', ''], ['venue', null], ['area', 'Parkdale'], ['views', 'creative'], ['price', 'from'], ['amount', 10], ['blurb', null], ['age', '19+'],
+    ['ticket_url', null], ['handle', 'first'], ['ours', 'on']]);
+  assert.deepEqual(R.pairs({ ...e, free: true, price: null, culture: true, ours: false }).filter(([k]) => ['views', 'price', 'ours'].includes(k)), [['views', 'creative'], ['views', 'culture'], ['price', 'free']]);
+});
+
+test('review page: every answer has its own words, a second tap on Approve included', () => {
+  assert.equal(R.said('approve', 'already'), 'Already approved.');
+  assert.match(R.said('approve', 'ok'), /^Approved\./);
+  assert.match(R.said('decline_quiet', 'ok'), /don\u2019t get an email/);
+  for (const action of ['approve', 'edit', 'cancel', 'remove', 'decline', 'decline_quiet', 'resend']) for (const result of ['ok', 'already', 'changed', 'refused', 'fields']) assert.ok(R.said(action, result), action + ' ' + result);
+});
+
+test('review page: the monthly email says what happens next, and why it waits in the same words as the phone alert', () => {
+  const month = { month: '2027-03', status: 'previewed', has_campaign: false, first: false, send_at: '2027-02-25T15:00:00Z', hold_reason: null, events: Array(8).fill({}), numbers: { state: { email_on: true } } };
+  const before = Date.parse('2027-02-23T16:00:00Z'), after = Date.parse('2027-02-25T18:00:00Z'), say = (more, now = before) => R.monthWords({ ...month, ...more }, now);
+  assert.match(say({}), /goes out Thursday, February 25 at 10 AM/);
+  assert.match(say({ first: true }), /needs your Send.*opens the calendar Thursday, February 25 at 10 AM/);
+  assert.match(say({}, after), /goes out within 15 minutes/);                                              // the switch was off at 10, or a run was missed
+  assert.match(say({ first: true }, after), /opens the calendar within 15 minutes/);
+  assert.match(say({ events: Array(7).fill({}) }), /7 events.*waits for your Send/);
+  assert.match(say({ events: [] }), /one approved event/);
+  assert.match(say({ numbers: { state: { email_on: false } } }), /switch is off/);
+  assert.match(say({ status: 'approved' }), /goes out Thursday, February 25 at 10 AM/);
+  assert.match(say({ status: 'approved' }, after), /within 15 minutes/);
+  assert.doesNotMatch(say({ people: 240, brevo_people: 240 }), /paid plan/);
+  for (const status of ['previewed', 'approved']) assert.match(say({ status, people: 238, brevo_people: 241 }), /without the paid plan it gets held/, status);
+  assert.match(say({ status: 'sending' }), /Nothing to press/);
+  assert.match(say({ status: 'sending', numbers: { state: { email_on: false } } }), /switch is off, so it only goes out if Brevo has it already/);
+  for (const status of ['planned', 'sent', 'skipped']) assert.ok(say({ status, sent_at: '2027-02-25T15:03:00Z' }), status);
+  assert.equal(say({ status: 'stopped' }), 'You stopped it. It only goes out if you press Send.');
+  assert.equal(say({ status: 'approved', events: [] }), 'You said yes, but there isn\u2019t one approved event. Approve some before it goes, or it gets held.');
+  // It's in Brevo already, so his Send may find that it went out, or that it's gone
+  assert.equal(say({ status: 'stopped', has_campaign: true }), 'You stopped it on our side. If Brevo already has it, only Brevo can stop it. Press Send and we ask Brevo first what became of it.');
+  assert.equal(say({ status: 'approved', has_campaign: true }, after), 'You said yes. We ask Brevo first what became of it.');
+  assert.match(say({ status: 'approved', has_campaign: true, numbers: { state: { email_on: false } } }, after), /switch is off, so it only goes out if Brevo has it already/);
+  assert.deepEqual([[118, 117], [1, 1], [1, null]].map(([people, brevo_people]) => R.peopleWords({ people, brevo_people })),
+    ['118 people on our side, 117 in Brevo.', '1 person on our side, 1 in Brevo.', '1 person on our side. Brevo\u2019s count couldn\u2019t be read.']);
+  const letters = read('supabase/functions/calendar/letters.ts').replaceAll('\\"', '"');
+  for (const [reason, words] of Object.entries(R.WHY)) { assert.ok(letters.includes(reason + ': ') && letters.includes(words), reason); assert.equal(say({ status: 'held', hold_reason: reason }), words.replace('MONTH', '2027-03')); }
+});
+
+test('review page: kept out of search, the sitemap, the menu and visitor counts, because its address holds a code', () => {
+  const html = read('events/review/index.html');
+  assert.match(html, /<meta name="robots" content="noindex" \/>/);
+  assert.doesNotMatch(read('sitemap.xml'), /events\/review/);
+  assert.doesNotMatch(html, /cloudflareinsights/);
+  assert.match(html, /<iframe[^>]* sandbox=""/);
+});

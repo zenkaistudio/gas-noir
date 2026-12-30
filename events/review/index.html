@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="For Gas Noir Digital. Opens with a link from an email." />
+  <title>Review | Gas Noir Digital</title>
+  <meta name="robots" content="noindex" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css?v=20270102" />
+  <link rel="stylesheet" href="/css/events.css?v=20270102" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+</head>
+<body class="events">
+
+  <nav role="navigation" aria-label="Main navigation">
+    <a href="/" class="nav-logo"><img src="/assets/logo.png" alt="Gas Noir" class="nav-logo-img" /></a>
+    <ul class="nav-links">
+      <li><a href="/services/">Services</a></li>
+      <li><a href="/work/case-studies/">Work</a></li>
+      <li><a href="/events/">Events</a></li>
+      <li><a href="/about/">About</a></li>
+      <li><a href="/blog/">Blog</a></li>
+      <li><a href="/contact">Contact</a></li>
+    </ul>
+    <a href="/book" class="nav-cta">Book a Call</a>
+    <button class="nav-hamburger" aria-label="Toggle menu" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+  </nav>
+  <div class="mobile-nav" aria-hidden="true">
+    <ul class="mobile-nav-links">
+      <li><a href="/services/">Services</a></li>
+      <li><a href="/work/case-studies/">Work</a></li>
+      <li><a href="/events/">Events</a></li>
+      <li><a href="/about/">About</a></li>
+      <li><a href="/blog/">Blog</a></li>
+      <li><a href="/contact">Contact</a></li>
+    </ul>
+    <a href="/book" class="mobile-nav-cta">Book a Call</a>
+  </div>
+
+  <main class="wrap paper">
+    <h1 id="heading" tabindex="-1">Review</h1>
+    <p id="say" role="status">One second.</p>
+    <noscript><p>This page needs JavaScript.</p></noscript>
+
+    <div id="event-view" hidden>
+      <p id="state"></p>
+      <p id="letter" hidden><span></span> <button type="button" class="txt" data-act="resend">Send it again</button></p>
+      <dl id="facts"></dl>
+      <form id="event" method="post" novalidate>
+        <h2>Fix anything first</h2>
+        <div class="f" data-f="title"><label for="title">Event name</label><input id="title" name="title" type="text" maxlength="90" autocomplete="off" /></div>
+        <div class="row three"><div class="f" data-f="date"><label for="date">Date</label><input id="date" name="date" type="date" /></div><div class="f" data-f="start"><label for="start">Starts</label><input id="start" name="start" type="time" /></div><div class="f" data-f="end"><label for="end">Ends <small>Optional</small></label><input id="end" name="end" type="time" /></div></div>
+        <div class="row"><div class="f" data-f="venue"><label for="venue">Venue</label><input id="venue" name="venue" type="text" maxlength="120" autocomplete="off" /></div><div class="f" data-f="area"><label for="area">Area <small>Like Parkdale</small></label><input id="area" name="area" type="text" maxlength="60" autocomplete="off" /></div></div>
+        <fieldset class="f" data-f="views"><legend>Where should it show? <small>Pick one, or both</small></legend><div class="opts"><label class="ok"><input type="checkbox" name="views" value="creative" /><span>Creatives + business owners</span></label><label class="ok"><input type="checkbox" name="views" value="culture" /><span>Black + Caribbean Toronto</span></label></div></fieldset>
+        <fieldset class="f" data-f="price"><legend>Price</legend><div class="opts"><label class="ok"><input type="radio" name="price" value="free" /><span>Free</span></label><label class="ok"><input type="radio" name="price" value="exact" /><span>Set price</span></label><label class="ok"><input type="radio" name="price" value="from" /><span>From</span></label></div></fieldset>
+        <div class="f" data-f="amount"><label for="amount">How much, in dollars?</label><input id="amount" name="amount" type="text" inputmode="decimal" maxlength="9" autocomplete="off" /></div>
+        <div class="f" data-f="flyer" id="flyer-field"><span id="flyer-name">Flyer <small>A new one replaces it when you press a button below</small></span><img alt="Your flyer" hidden /><div class="acts"><input type="file" id="flyer" class="sr" accept="image/*" aria-describedby="flyer-name" /><label class="btn quiet" for="flyer">Pick a picture</label><button type="button" class="txt" hidden>Remove it</button></div><p role="status"></p></div>
+        <div class="f" data-f="blurb"><label for="blurb">What is it? <small>Optional, up to 400 characters</small></label><textarea id="blurb" name="blurb" rows="4" maxlength="400"></textarea></div>
+        <fieldset class="f" data-f="age"><legend>Age limit</legend><div class="opts"><label class="ok"><input type="radio" name="age" value="all" checked /><span>All ages</span></label><label class="ok"><input type="radio" name="age" value="18+" /><span>18+</span></label><label class="ok"><input type="radio" name="age" value="19+" /><span>19+</span></label></div></fieldset>
+        <div class="f" data-f="ticket_url"><label for="ticket_url">Ticket link <small>Optional</small></label><input id="ticket_url" name="ticket_url" type="url" inputmode="url" maxlength="500" autocomplete="off" /></div>
+        <div class="f" data-f="handle"><label for="handle">Instagram <small>Optional</small></label><input id="handle" name="handle" type="text" maxlength="31" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" /></div>
+        <label class="ok"><input type="checkbox" name="ours" /><span>Gas Noir event. It goes first, with our label on it</span></label>
+        <div class="acts"><button type="button" class="btn" data-act="approve">Approve</button><button type="button" class="btn quiet" data-act="edit">Save changes</button><button type="button" class="btn quiet" data-act="cancel">Mark cancelled</button><button type="button" class="txt" data-act="remove">Take it down</button></div>
+        <div id="no">
+          <h2>Or say no</h2>
+          <div class="f" data-f="reason"><label for="reason">Why <small>They get this by email, word for word</small></label><textarea id="reason" rows="3" maxlength="300"></textarea></div>
+          <div class="acts"><button type="button" class="btn quiet" data-act="decline">Decline</button><button type="button" class="txt" data-act="decline_quiet">Decline quietly, no email</button></div>
+        </div>
+      </form>
+    </div>
+
+    <div id="month-view" hidden>
+      <p id="month-state"></p>
+      <div class="acts"><button type="button" class="btn" data-press="send">Send</button><button type="button" class="btn" data-press="retry">Try again</button><button type="button" class="btn quiet" data-press="stop">Stop</button></div>
+      <p id="month-people"></p>
+      <h2>What&rsquo;s in it</h2>
+      <ul id="month-events"></ul>
+      <div id="month-email" hidden>
+        <h2>The email</h2>
+        <iframe title="The monthly email" sandbox=""></iframe>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <div class="footer-top">
+        <div>
+          <div class="footer-brand-name"><a href="/"><img src="/assets/gn-icon.png" alt="Gas Noir — Home" class="footer-logo-img" /></a></div>
+          <p class="footer-tagline">Black owned digital production studio. Brand films, reels, photography &amp; web. Toronto to the world.</p>
+          <div class="footer-social">
+            <a href="https://www.instagram.com/gasnoirdigital/" target="_blank" rel="noopener" aria-label="Instagram">IG</a>
+          </div>
+        </div>
+        <div>
+          <div class="footer-col-title">Services</div>
+          <ul class="footer-links">
+            <li><a href="/services/social-media">Social Media</a></li>
+            <li><a href="/services/ai-consulting">AI Consulting</a></li>
+            <li><a href="/services/content-production">Content Production</a></li>
+            <li><a href="/services/consulting">Consulting</a></li>
+            <li><a href="/services/web-services">Web Services</a></li>
+          </ul>
+        </div>
+        <div>
+          <div class="footer-col-title">Studio</div>
+          <ul class="footer-links">
+            <li><a href="/about/">About</a></li>
+            <li><a href="/about/process">Our Process</a></li>
+            <li><a href="/about/why-us">Why Us</a></li>
+            <li><a href="/work/case-studies/">Our Work</a></li>
+            <li><a href="/blog/">Blog</a></li>
+          </ul>
+        </div>
+        <div>
+          <div class="footer-col-title">Work With Us</div>
+          <ul class="footer-links">
+            <li><a href="/book">Book a Call</a></li>
+            <li><a href="/contact">Contact</a></li>
+            <li><a href="/free">Free Resource</a></li>
+            <li><a href="/work/testimonials">Testimonials</a></li>
+            <li><a href="/link-in-bio">Link in Bio</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p class="footer-copy">© 2026 <span>Gas Noir Digital</span>. Black Owned. All rights reserved.</p>
+        <div class="footer-legal">
+          <a href="/privacy-policy">Privacy Policy</a>
+          <a href="/terms-of-service">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- No visitor counter here: the address holds a private code. -->
+  <script src="/js/pages.js?v=20270102"></script>
+  <script src="/js/events-core.js?v=20270102"></script>
+  <script src="/js/photo.js?v=20270102"></script>
+  <script src="/js/events-review.js?v=20270102"></script>
+</body>
+</html>
