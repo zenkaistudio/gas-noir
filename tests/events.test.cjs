@@ -133,3 +133,54 @@ test('U5 flyer: the whole picture at 1080 wide, never made bigger, saved again u
   for (const bad of [file(0), file(31 * 1024 * 1024), file(5e6, 'application/pdf')]) await assert.rejects(makeFlyer(bad, camera(400, 500)));
   await assert.rejects(makeFlyer(file(5e6), { ...camera(1, 1), decode: async () => { throw new Error('decode'); } }));
 });
+
+// ---- the submit page
+const S = require('../js/events-submit.js');
+
+test('U1 submit page: says what is missing before anything is sent, and leaves the finer rules to the function', () => {
+  const empty = { title: '', date: '', start: '', venue: '', area: '', views: [], price: '', amount: '', name: '', email: '', permission: false };
+  assert.deepEqual(Object.keys(S.missing(empty)), ['title', 'date', 'start', 'price', 'name', 'email', 'venue', 'views', 'permission']);
+  const full = { title: 'First Cut', date: '2027-02-25', start: '19:00', venue: '', area: 'Parkdale', views: ['creative'], price: 'free', amount: '', name: 'Ada', email: 'ada@example.test', permission: true };
+  assert.deepEqual(S.missing(full), {});
+  assert.deepEqual(S.missing({ ...full, price: 'from' }), { amount: 'missing' });
+});
+
+test('B5 submit: three tries with a wait between them, then it stops. A clear no is not tried again', async () => {
+  const run = async (...answers) => {
+    const waits = [];
+    let n = 0;
+    const post = async () => { const a = answers[Math.min(n++, answers.length - 1)]; if (a === 'offline') throw new TypeError('Failed to fetch'); return a; };
+    const got = await S.send(post, async (ms) => { waits.push(ms); });
+    return [got.state, n, waits];
+  };
+  assert.deepEqual(await run([200, { ok: true, flyer: 'saved' }]), ['done', 1, []]);
+  assert.deepEqual(await run('offline', [503, {}], [200, { ok: true }]), ['done', 3, [1500, 4000]]);
+  assert.deepEqual(await run('offline'), ['failed', 3, [1500, 4000]]);
+  assert.deepEqual(await run([403, { error: 'turnstile' }], [200, { ok: true }]), ['done', 2, [1500]]);
+  for (const [status, error] of [[409, 'closed'], [429, 'day_limit'], [429, 'full'], [400, 'fields']]) assert.deepEqual(await run([status, { error }]), [error, 1, []]);
+  for (const [status, error] of [[403, 'origin'], [413, 'too_large'], [422, 'rejected']]) assert.deepEqual(await run([status, { error }]), ['failed', 1, []]);
+});
+
+test('B5 submit: the same answers keep their id, so a retry adds nothing. Changed answers get a new one, or the change would be lost', () => {
+  const f = { title: 'First Cut', start: '19:00' }, picture = (time) => 'A'.repeat(300) + time + 'B'.repeat(200);
+  let n = 0;
+  const next = (last, ...now) => S.idFor(last, ...now, () => 'new-' + ++n), first = next({ id: 'one' }, f, null);
+  assert.equal(first.id, 'one');
+  assert.equal(next(JSON.parse(JSON.stringify(first)), { ...f }, null).id, 'one');       // the same after a reload
+  assert.equal(next(first, { ...f, start: '20:00' }, null).id, 'new-1');
+  const flyer = next(first, f, picture('7 PM'));
+  assert.equal(flyer.id, 'new-2');
+  assert.equal(next(flyer, f, picture('7 PM')).id, 'new-2');
+  assert.equal(next(flyer, f, picture('10 PM')).id, 'new-3');
+});
+
+test('section 4: the permission an organizer reads is word for word the one we store', () => {
+  const version = /PERMISSION = '([^']+)'/.exec(read('js/events-submit.js'))[1];
+  const [, , stored] = new RegExp(`'${version}':\\s*(['"])(.+)\\1,`).exec(read('supabase/functions/calendar/fields.ts'));
+  assert.equal(/name="permission" \/><span>([^<]+)<\/span>/.exec(read('events/submit/index.html'))[1], stored);
+});
+
+test('B5 submit: the email link holds everything they typed', () => {
+  const body = decodeURIComponent(S.mailLink({ title: 'First Cut & more', date: '2027-02-25', start: '19:00', end: '', venue: 'Room 2', area: 'Parkdale', views: ['creative', 'culture'], price: 'from', amount: '10', blurb: 'Six films.', age: '19+', ticket_url: '', handle: '@first', name: 'Ada', email: 'ada@example.test', help: ['promo'] }));
+  for (const want of ['mailto:jerome.gasnoirdigital@gmail.com', 'First Cut & more', '2027-02-25', '19:00', 'Room 2', 'Parkdale', 'Creatives + business owners, Black + Caribbean Toronto', 'From $10', 'Six films.', '19+', '@first', 'ada@example.test', 'promo']) assert.ok(body.includes(want), want);
+});

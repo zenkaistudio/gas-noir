@@ -175,3 +175,27 @@ html:has(body.events) { scroll-padding-top: 98px; }
 .events .join { --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M3.5 9.5l3.6 3.6L14.5 5' fill='none' stroke='%2328282B' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 @media (forced-colors: active) { .events form :is(.ok, .signup-consent) input[type=checkbox] { appearance: auto; -webkit-appearance: auto; } }
 .events .signup-status { margin: 0; font-size: 16px; font-weight: 700; color: inherit; }
+
+/* ---- the submit page and the review page: one column, like a sheet of paper */
+.events .paper { width: min(680px, 100% - 40px); padding-block: clamp(20px, 5vw, 56px) clamp(48px, 9vw, 96px); display: grid; gap: 18px; }
+.paper > div { display: grid; gap: 18px; }
+.paper > *, .paper form > *, .row > * { min-width: 0; }
+.events .paper h1 { font-size: clamp(36px, 8vw, 58px); outline: none; }
+.events .paper form { max-width: none; gap: 20px; }
+.paper .btn { justify-self: start; }
+.events .paper h2 { font-size: 26px; padding-top: 22px; border-top: 2px solid var(--ink); }
+.paper small, .paper .soft { font-size: 15px; font-weight: 500; color: var(--soft); }
+.row { display: grid; gap: 20px 14px; align-items: start; }
+.row.three { grid-template-columns: 1fr 1fr; }
+.row.three > :first-child { grid-column: 1/-1; }
+@media (min-width: 560px) { .row { grid-template-columns: 1fr 1fr; } .row.three { grid-template-columns: 1.4fr 1fr 1fr; } .row.three > :first-child { grid-column: auto; } }
+.paper fieldset { border: 0; }
+.opts { display: flex; flex-wrap: wrap; gap: 4px 26px; font-weight: 500; }
+.events .ok input[type=radio] { appearance: none; -webkit-appearance: none; width: 24px; height: 24px; flex: none; border: 2px solid currentColor; border-radius: 50%; cursor: pointer; }
+.events .ok input[type=radio]:checked { background: currentColor; box-shadow: inset 0 0 0 4px var(--light); }
+@media (forced-colors: active) { .events .ok input[type=radio] { appearance: auto; -webkit-appearance: auto; } }
+.paper form:not(:has([name=price]:is([value=exact], [value=from]):checked)) [data-f=amount] { display: none; }
+[data-f=amount] input { max-width: 200px; }
+#flyer-field img { width: 200px; height: auto; border-radius: 4px; }
+#flyer:focus-visible + .btn { outline: 3px solid var(--accent); outline-offset: 3px; }
+.err { font-size: 15px; font-weight: 700; color: var(--off); }

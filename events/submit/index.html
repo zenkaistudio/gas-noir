@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Running something in Toronto? Put it on our community calendar for free. We look at every event, usually within two days." />
+  <title>Submit your event | Gas Noir Digital</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/style.css?v=20270102" />
+  <link rel="stylesheet" href="/css/signup.css?v=20261222" />
+  <link rel="stylesheet" href="/css/events.css?v=20270102" />
+  <link rel="canonical" href="https://gasnoir.digital/events/submit/" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Submit your event" />
+  <meta property="og:description" content="Running something in Toronto? Put it on our community calendar for free. We look at every event, usually within two days." />
+  <meta property="og:url" content="https://gasnoir.digital/events/submit/" />
+  <meta property="og:image" content="https://gasnoir.digital/assets/events/og-events.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Community events in Toronto, from Gas Noir Digital" />
+  <meta name="twitter:card" content="summary_large_image" />
+</head>
+<body class="events">
+
+  <nav role="navigation" aria-label="Main navigation">
+    <a href="/" class="nav-logo"><img src="/assets/logo.png" alt="Gas Noir" class="nav-logo-img" /></a>
+    <ul class="nav-links">
+      <li><a href="/services/">Services</a></li>
+      <li><a href="/work/case-studies/">Work</a></li>
+      <li><a href="/events/">Events</a></li>
+      <li><a href="/about/">About</a></li>
+      <li><a href="/blog/">Blog</a></li>
+      <li><a href="/contact">Contact</a></li>
+    </ul>
+    <a href="/book" class="nav-cta">Book a Call</a>
+    <button class="nav-hamburger" aria-label="Toggle menu" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+  </nav>
+  <div class="mobile-nav" aria-hidden="true">
+    <ul class="mobile-nav-links">
+      <li><a href="/services/">Services</a></li>
+      <li><a href="/work/case-studies/">Work</a></li>
+      <li><a href="/events/">Events</a></li>
+      <li><a href="/about/">About</a></li>
+      <li><a href="/blog/">Blog</a></li>
+      <li><a href="/contact">Contact</a></li>
+    </ul>
+    <a href="/book" class="mobile-nav-cta">Book a Call</a>
+  </div>
+
+  <main class="wrap paper">
+    <h1 id="heading" tabindex="-1">Submit your event</h1>
+    <div id="ask">
+      <p>It&rsquo;s free, and you don&rsquo;t need an account. We look at every event, usually within two days.</p>
+      <noscript><p>This form needs JavaScript. Turn it on, or email your event to <a href="mailto:jerome.gasnoirdigital@gmail.com?subject=My%20event">jerome.gasnoirdigital@gmail.com</a>.</p></noscript>
+      <p id="kept" hidden>We kept what you typed last time. <button type="button" class="txt" id="again">Start over</button></p>
+      <form id="event" method="post" novalidate>
+        <h2>The event</h2>
+        <div class="f" data-f="title"><label for="title">Event name</label><input id="title" name="title" type="text" maxlength="90" autocomplete="off" /></div>
+        <div class="row three"><div class="f" data-f="date"><label for="date">Date</label><input id="date" name="date" type="date" /></div><div class="f" data-f="start"><label for="start">Starts</label><input id="start" name="start" type="time" /></div><div class="f" data-f="end"><label for="end">Ends <small>Optional</small></label><input id="end" name="end" type="time" /></div></div>
+        <div class="row"><div class="f" data-f="venue"><label for="venue">Venue</label><input id="venue" name="venue" type="text" maxlength="120" autocomplete="off" /></div><div class="f" data-f="area"><label for="area">Area <small>Like Parkdale</small></label><input id="area" name="area" type="text" maxlength="60" autocomplete="off" /></div></div>
+        <fieldset class="f" data-f="views"><legend>Where should it show? <small>Pick one, or both</small></legend><div class="opts"><label class="ok"><input type="checkbox" name="views" value="creative" /><span>Creatives + business owners</span></label><label class="ok"><input type="checkbox" name="views" value="culture" /><span>Black + Caribbean Toronto</span></label></div></fieldset>
+        <fieldset class="f" data-f="price"><legend>Price</legend><div class="opts"><label class="ok"><input type="radio" name="price" value="free" /><span>Free</span></label><label class="ok"><input type="radio" name="price" value="exact" /><span>Set price</span></label><label class="ok"><input type="radio" name="price" value="from" /><span>From</span></label></div></fieldset>
+        <div class="f" data-f="amount"><label for="amount">How much, in dollars?</label><input id="amount" name="amount" type="text" inputmode="decimal" maxlength="9" autocomplete="off" /></div>
+
+        <h2>More, if you have it</h2>
+        <div class="f" data-f="flyer" id="flyer-field"><span id="flyer-name">Flyer <small>Optional. Tall works best</small></span><img alt="Your flyer" hidden /><div class="acts"><input type="file" id="flyer" class="sr" accept="image/*" aria-describedby="flyer-name" /><label class="btn quiet" for="flyer">Pick a picture</label><button type="button" class="txt" hidden>Remove it</button></div><p role="status"></p></div>
+        <div class="f" data-f="blurb"><label for="blurb">What is it? <small>Optional, up to 400 characters</small></label><textarea id="blurb" name="blurb" rows="4" maxlength="400"></textarea></div>
+        <fieldset class="f" data-f="age"><legend>Age limit</legend><div class="opts"><label class="ok"><input type="radio" name="age" value="all" checked /><span>All ages</span></label><label class="ok"><input type="radio" name="age" value="18+" /><span>18+</span></label><label class="ok"><input type="radio" name="age" value="19+" /><span>19+</span></label></div></fieldset>
+        <div class="f" data-f="ticket_url"><label for="ticket_url">Ticket link <small>Optional</small></label><input id="ticket_url" name="ticket_url" type="url" inputmode="url" maxlength="500" autocomplete="off" /></div>
+        <div class="f" data-f="handle"><label for="handle">Instagram <small>Optional. It&rsquo;s the only name people see. Yours stays private</small></label><input id="handle" name="handle" type="text" maxlength="31" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" /></div>
+        <fieldset class="f" data-f="help"><legend>Want our help with it? <small>Optional. The listing is free either way</small></legend><div class="opts"><label class="ok"><input type="checkbox" name="help" value="flyers" /><span>Flyers</span></label><label class="ok"><input type="checkbox" name="help" value="content" /><span>Content</span></label><label class="ok"><input type="checkbox" name="help" value="tickets" /><span>Tickets</span></label><label class="ok"><input type="checkbox" name="help" value="promo" /><span>Promo</span></label></div></fieldset>
+
+        <h2>You</h2>
+        <div class="row"><div class="f" data-f="name"><label for="name">Your name</label><input id="name" name="name" type="text" maxlength="120" autocomplete="name" /></div><div class="f" data-f="email"><label for="email">Your email</label><input id="email" name="email" type="email" inputmode="email" maxlength="254" autocomplete="email" /></div></div>
+        <div data-f="permission"><label class="ok"><input type="checkbox" name="permission" /><span>I run this event or have permission to post it. Gas Noir Digital can show these details and this flyer on its site, email and social pages.</span></label></div>
+        <p class="soft">If we say yes, we keep your name and email on our contact list until you ask us to take them off. That isn&rsquo;t the email list. <a href="/privacy-policy">Privacy policy</a></p>
+        <div class="signup-hp" aria-hidden="true"><label>Leave this field empty <input type="text" name="website" tabindex="-1" autocomplete="off" /></label></div>
+        <div class="signup-turnstile" id="person"></div>
+        <p id="to-line" hidden>We&rsquo;ll write to <b id="to"></b></p>
+        <button type="submit" class="btn">Submit your event</button>
+        <p id="say" role="status"></p>
+      </form>
+    </div>
+
+    <div id="done" hidden>
+      <p>We look at every event, usually within two days. We&rsquo;ll write to <b id="done-to"></b>. Wrong address? <a id="done-typo" href="#">Email us</a>.</p>
+      <p id="done-flyer" hidden>Your event is in. The flyer didn&rsquo;t upload, <a id="done-flyer-link" href="#">email it to us</a>.</p>
+      <p><a class="txt" href="/events/submit/">Submit another</a></p>
+      <h2>Want next month&rsquo;s events by email?</h2>
+      <form data-signup-source="events-organizer" data-signup-location="inline" data-signup-consent="gnd-events-2027-01-v1-draft" data-signup-box-first method="post" novalidate>
+        <div class="f"><label for="mail">Your email</label><input id="mail" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" /></div>
+        <button type="submit" class="btn">Get next month&rsquo;s events</button>
+      </form>
+    </div>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <div class="footer-top">
+        <div>
+          <div class="footer-brand-name"><a href="/"><img src="/assets/gn-icon.png" alt="Gas Noir — Home" class="footer-logo-img" /></a></div>
+          <p class="footer-tagline">Black owned digital production studio. Brand films, reels, photography &amp; web. Toronto to the world.</p>
+          <div class="footer-social">
+            <a href="https://www.instagram.com/gasnoirdigital/" target="_blank" rel="noopener" aria-label="Instagram">IG</a>
+          </div>
+        </div>
+        <div>
+          <div class="footer-col-title">Services</div>
+          <ul class="footer-links">
+            <li><a href="/services/social-media">Social Media</a></li>
+            <li><a href="/services/ai-consulting">AI Consulting</a></li>
+            <li><a href="/services/content-production">Content Production</a></li>
+            <li><a href="/services/consulting">Consulting</a></li>
+            <li><a href="/services/web-services">Web Services</a></li>
+          </ul>
+        </div>
+        <div>
+          <div class="footer-col-title">Studio</div>
+          <ul class="footer-links">
+            <li><a href="/about/">About</a></li>
+            <li><a href="/about/process">Our Process</a></li>
+            <li><a href="/about/why-us">Why Us</a></li>
+            <li><a href="/work/case-studies/">Our Work</a></li>
+            <li><a href="/blog/">Blog</a></li>
+          </ul>
+        </div>
+        <div>
+          <div class="footer-col-title">Work With Us</div>
+          <ul class="footer-links">
+            <li><a href="/book">Book a Call</a></li>
+            <li><a href="/contact">Contact</a></li>
+            <li><a href="/free">Free Resource</a></li>
+            <li><a href="/work/testimonials">Testimonials</a></li>
+            <li><a href="/link-in-bio">Link in Bio</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <p class="footer-copy">© 2026 <span>Gas Noir Digital</span>. Black Owned. All rights reserved.</p>
+        <div class="footer-legal">
+          <a href="/privacy-policy">Privacy Policy</a>
+          <a href="/terms-of-service">Terms of Service</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/capture.js?v=20270102"></script>
+  <script src="/js/pages.js?v=20270102"></script>
+  <script src="/js/signup.js?v=20270102"></script>
+  <script src="/js/events-core.js?v=20270102"></script>
+  <script src="/js/photo.js?v=20270102"></script>
+  <script src="/js/events-submit.js?v=20270102"></script>
+  <!-- Cloudflare Web Analytics (gasnoir.digital) -->
+  <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
+</body>
+</html>
