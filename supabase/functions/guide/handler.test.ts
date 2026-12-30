@@ -7,7 +7,7 @@ import { handle } from './handler.ts';
 const TOKEN = '22222222-2222-4222-8222-222222222222';
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const signup = (over = {}) => ({
-  id: crypto.randomUUID(), client_id: crypto.randomUUID(), site: 'gasnoir.digital', email: 'ada@example.com', first_name: 'Ada', page: '/free/',
+  id: crypto.randomUUID(), client_id: crypto.randomUUID(), site: 'gasnoir.digital', source: 'free-guide', email: 'ada@example.com', first_name: 'Ada', page: '/free/',
   guide_status: 'sent', guide_attempts: 1, guide_token: TOKEN, guide_send_key: crypto.randomUUID(), sync_status: 'held', created_at: ago(20), ...over,
 });
 const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
@@ -28,7 +28,7 @@ Deno.test('open: confirms the address once, starts the follow-ups once, returns 
   assert(w.rows[0].doi_confirmed_at);
   assertEquals(w.rows[0].sync_status, 'synced');
   assertEquals(w.contacts.length, 1);
-  assertEquals([w.contacts[0].email, w.contacts[0].listIds, w.contacts[0].updateEnabled], ['ada@example.com', [7], true]);
+  assertEquals([w.contacts[0].email, w.contacts[0].listIds, w.contacts[0].updateEnabled], ['ada@example.com', [7, 8], true]);
   assertEquals(w.contacts[0].attributes.GUIDE_CODE, TOKEN);   // the day 3 and day 14 emails link to /free/?t=GUIDE_CODE
 });
 
@@ -93,6 +93,9 @@ Deno.test('retry: Brevo refused the first try → the next one really sends', as
   await handle(post('retry', {}, secret), env(), w.fetch, w.later);
   w.brevo = 201;
   await handle(post('retry', {}, secret), env(), w.fetch, w.later);
+  assertEquals([w.rows[0].guide_status, w.emails.length], ['pending', 0]);   // every try waits its turn now
+  w.rows[0].guide_claimed_at = ago(11);
+  await handle(post('retry', {}, secret), env(), w.fetch, w.later);
   assertEquals([w.rows[0].guide_status, w.emails.length], ['sent', 1]);
 });
 
@@ -121,7 +124,7 @@ Deno.test('unsubscribe: from the guide email (Brevo\'s other event name) → als
   w.rows.push(signup());
   const body = { event: 'unsubscribed', email: 'Ada@Example.com' };
   assertEquals((await handle(post('unsubscribe', body, secret), env(), w.fetch, w.later)).status, 200);
-  assertEquals(w.blocked, [{ who: 'ada@example.com', emailBlacklisted: true, unlinkListIds: [7] }]);
+  assertEquals(w.blocked, [{ who: 'ada@example.com', emailBlacklisted: true }]);
   assertEquals(w.contacts.length + w.emails.length, 0);
   await handle(post('unsubscribe', { ...body, event: 'opened' }, secret), env(), w.fetch, w.later);
   assertEquals(w.blocked.length, 1);
@@ -167,7 +170,7 @@ Deno.test('follow-ups: only letters, spaces, hyphens and apostrophes from the na
     const asked: Record<string, unknown>[] = [];
     const doFetch = ((_url: string, init: RequestInit) => { asked.push(JSON.parse(String(init.body))); return Promise.resolve(new Response('{}', { status: 201 })); }) as unknown as typeof fetch;
     const keys: Record<string, string> = { BREVO_API_KEY: 'test', BREVO_LIST_ID: '3' };
-    await startFollowUps(() => Promise.resolve([]), { get: (k) => keys[k] }, doFetch, { id: '1', email: 'ada@example.com', first_name: typed });
+    await startFollowUps(() => Promise.resolve([]), { get: (k) => keys[k] }, doFetch, { id: '1', source: 'free-guide', email: 'ada@example.com', first_name: typed });
     assertEquals((asked[0].attributes as { FIRSTNAME?: string } | undefined)?.FIRSTNAME, passed);
   }
 });

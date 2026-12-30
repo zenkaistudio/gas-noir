@@ -253,7 +253,7 @@ Deno.test('GNA: no guide and no GND alert, even if it asks for one', async () =>
 Deno.test('the guide email and the consent wording give the same mailing address', async () => {
   const read = (f: string) => Deno.readTextFile(new URL(f, import.meta.url));
   const [, address] = (await read('../_shared/guide.ts')).match(/MAILING_ADDRESS = '([^']+)'/)!;
-  assertEquals((await read('./handler.ts')).split('Gas Noir Digital, ' + address + ', ').length - 1, 2);
+  assertEquals((await read('./handler.ts')).split('Gas Noir Digital, ' + address + ', ').length - 1, 3);
 });
 
 Deno.test('database key: ours first, then the one Supabase gives every function, then the old one', async () => {

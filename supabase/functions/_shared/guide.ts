@@ -1,9 +1,11 @@
-// The free guide: its email, its PDF link and the follow-up list. Used by `capture` and `guide`.
+// The first email after a sign-up, and what happens when somebody confirms or leaves. Used by `capture` and `guide`.
+// Free guide readers get the guide. Every other gasnoir.digital form gets "Confirm your email", once confirm_on is on.
+// The rules for tries, waits and limits are in the database: guide_due, guide_claim, guide_done.
 
 export interface Env { get(key: string): string | undefined }
 type Fetch = typeof fetch;
 // deno-lint-ignore no-explicit-any
-type Row = Record<string, any>;
+export type Row = Record<string, any>;
 export type Database = (path: string, method?: string, body?: unknown, prefer?: string) => Promise<Row[]>;
 
 const SITE = 'https://gasnoir.digital';
@@ -48,13 +50,6 @@ export function tellJerome(db: Database, row: Row) {
   return db('/rest/v1/gnd_site_requests?on_conflict=id', 'POST', row, 'resolution=ignore-duplicates,return=minimal');
 }
 
-export function tellJeromeItFailed(db: Database, r: Row) {
-  return tellJerome(db, {
-    id: r.id, kind: 'optin', email: r.email, name: r.first_name, page: r.page,
-    message: 'The guide email failed after 5 tries. This person signed up and never got it.',
-  });
-}
-
 function brevo(env: Env, doFetch: Fetch, path: string, body: unknown, method = 'POST') {
   return doFetch('https://api.brevo.com/v3' + path, {
     method, signal: AbortSignal.timeout(10_000), body: JSON.stringify(body),
@@ -68,30 +63,42 @@ function realName(r: Row): string {
   return first.length <= 40 && !/[.:/@]/.test(first) ? first : '';
 }
 
-function guideEmail(r: Row): string {
+function letter(r: Row): { subject: string; html: string } {
   const name = realName(r) && ' ' + realName(r).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-  return `<div style="font:17px/1.6 Montserrat,Arial,sans-serif;color:#28282B;max-width:560px">
-<p>Hi${name}, here's your guide. This link opens it on any device. It takes about ten minutes, and you'll need your phone and your last nine posts.</p>
-<p><a href="${SITE}/free/?t=${r.guide_token}" style="display:inline-block;background:#28282B;color:#FAF9F6;padding:14px 24px;text-decoration:none;font-weight:700">Open your guide</a></p>
-<p style="font-size:13px;color:#555;word-break:break-all">Button not working? Use this link: ${SITE}/free/?t=${r.guide_token}</p>
-<p>Want us to look at it with you? <a href="${SITE}/book?src=guide-email" style="color:#28282B">Book a free 30-minute call</a>.</p>
+  const guide = r.source === 'free-guide';
+  const link = SITE + (guide ? '/free/?t=' : '/events/confirm/#t=') + r.guide_token;     // after a #, the code stays out of our logs
+  const [subject, hello, button, after] = guide
+    ? ["Your guide: Where's the money?", "here's your guide. This link opens it on any device. It takes about ten minutes, and you'll need your phone and your last nine posts.",
+      'Open your guide', `Want us to look at it with you? <a href="${SITE}/book?src=guide-email" style="color:#28282B">Book a free 30-minute call</a>.`]
+    : ['Confirm your email', 'one more step. Press the button, then press "Yes, send me events" on the page that opens.',
+      'Confirm your email', "Didn't sign up? Ignore this and we won't add you to the list."];
+  return { subject, html: `<div style="font:17px/1.6 Montserrat,Arial,sans-serif;color:#28282B;max-width:560px">
+<p>Hi${name}, ${hello}</p>
+<p><a href="${link}" style="display:inline-block;background:#28282B;color:#FAF9F6;padding:14px 24px;text-decoration:none;font-weight:700">${button}</a></p>
+<p style="font-size:13px;color:#555;word-break:break-all">Button not working? Use this link: ${link}</p>
+<p>${after}</p>
 <p style="font-size:13px;color:#555">Gas Noir Digital, ${MAILING_ADDRESS}<br><a href="mailto:${INBOX}?subject=Unsubscribe" style="color:#555">Unsubscribe</a></p>
-</div>`;
+</div>` };
 }
 
-/* Claims the row, sends once, records what happened. Anything unsent is picked up by /guide/retry. */
-export async function sendGuide(db: Database, env: Env, doFetch: Fetch, id: string) {
-  if (!env.get('BREVO_API_KEY') || !env.get('BREVO_SENDER')) return;   // not set up: don't use up a try
-  const [row] = await db('/rest/v1/rpc/guide_claim', 'POST', { p_id: id });
-  if (!row) return;
+export const canSend = (env: Env) => !!env.get('BREVO_API_KEY') && !!env.get('BREVO_SENDER');
+
+/* Takes one waiting email if it's due and inside the limits. Nothing back means: not now. */
+export async function claimEmail(db: Database, id: string): Promise<Row | undefined> {
+  return (await db('/rest/v1/rpc/guide_claim', 'POST', { p_id: id }))[0];
+}
+
+/* Sends a claimed email once and records what happened. Anything unsent is picked up by /guide/retry. */
+export async function sendEmail(db: Database, env: Env, doFetch: Fetch, row: Row) {
+  const { subject, html } = letter(row);
   let res: Response | null = null;
   try {
     res = await brevo(env, doFetch, '/smtp/email', {
       sender: { name: 'Gas Noir Digital', email: env.get('BREVO_SENDER') },
       replyTo: { email: INBOX, name: 'Jerome, Gas Noir Digital' },
       to: [{ email: row.email }],
-      subject: "Your guide: Where's the money?",
-      htmlContent: guideEmail(row),
+      subject,
+      htmlContent: html,
       // Brevo won't send twice for one key inside 30 minutes, so a lost reply can't become a second email.
       headers: { 'List-Unsubscribe': `<mailto:${INBOX}?subject=Unsubscribe>`, idempotencyKey: row.guide_send_key },
     });
@@ -100,39 +107,55 @@ export async function sendGuide(db: Database, env: Env, doFetch: Fetch, id: stri
   if (!res) return;
   const reply = await res.json().catch(() => ({}));
   const sent = res.ok || reply.code === 'duplicate_parameter';
-  if (!sent) console.error('guide email', res.status);                   // status only: no names or addresses in logs
-  const done = sent
-    ? { guide_status: 'sent', guide_sent_at: new Date().toISOString(), guide_message_id: reply.messageId ?? null }
-    : { guide_status: row.guide_attempts >= 5 ? 'failed' : 'pending', guide_send_key: crypto.randomUUID() };
-  await db(`/rest/v1/cap_signups?id=eq.${id}&guide_status=eq.sending`, 'PATCH', done);
-  if (done.guide_status === 'failed') await tellJeromeItFailed(db, row);
+  if (!sent) console.error('sign-up email', res.status);                 // status only: no names or addresses in logs
+  await db('/rest/v1/rpc/guide_done', 'POST',
+    { p_id: row.id, p_send_key: row.guide_send_key, p_outcome: sent ? 'sent' : 'refused', p_message_id: reply.messageId ?? null });
 }
 
-/* Joining this Brevo list starts the day 3 and day 14 emails. Only confirmed readers get here. */
-export async function startFollowUps(db: Database, env: Env, doFetch: Fetch, r: Row) {
-  if (!env.get('BREVO_API_KEY') || !env.get('BREVO_LIST_ID')) return;
+export async function sendWaiting(db: Database, env: Env, doFetch: Fetch, id: string) {
+  if (!canSend(env)) return;                                             // not set up: don't use up a try
+  const row = await claimEmail(db, id);
+  if (row) await sendEmail(db, env, doFetch, row);
+}
+
+const lists = (env: Env, ...names: string[]) => names.map((n) => Number(env.get(n))).filter(Boolean);
+
+/* They confirmed. Joining the guide list starts the day 3 and day 14 emails, and GUIDE_CODE goes in those emails' links,
+   so both are for guide readers only. Everybody joins the list for the monthly events email. */
+export async function startFollowUps(db: Database, env: Env, doFetch: Fetch, r: Row, now: () => number = Date.now) {
+  const guide = r.source === 'free-guide';
+  const listIds = guide ? lists(env, 'BREVO_LIST_ID', 'BREVO_EVENTS_LIST_ID') : lists(env, 'BREVO_EVENTS_LIST_ID');
+  if (!env.get('BREVO_API_KEY') || !listIds.length) return;
+  // Marked us as spam, or bounced, since they pressed: they join nothing, and Brevo's own block stays. Pressing already lifted an unsubscribe.
+  const [never] = await db('/rest/v1/net_suppressions?' + new URLSearchParams({ select: 'reason', channel: 'eq.email', addr: 'eq.' + r.email.toLowerCase(), limit: '1' }));
+  if (never) { await db(`/rest/v1/cap_signups?id=eq.${r.id}`, 'PATCH', { sync_status: 'held' }); return; }
   // Brevo fills its emails with this and may not escape it, so letters, spaces, hyphens and apostrophes only.
   const typed = realName(r).replace(/[<>{}]/g, '');
   const name = /^[\p{L}\p{M}'\u2019 -]+$/u.test(typed) ? typed : '';
   const res = await brevo(env, doFetch, '/contacts', {
-    email: r.email, listIds: [Number(env.get('BREVO_LIST_ID'))], updateEnabled: true,
-    attributes: { GUIDE_CODE: r.guide_token, ...(name ? { FIRSTNAME: name } : {}) },   // the code goes in the emails' links
+    email: r.email, listIds, updateEnabled: true,
+    emailBlacklisted: false,                                             // they may have left once, and just asked to come back
+    attributes: { ...(guide ? { GUIDE_CODE: r.guide_token } : {}), ...(name ? { FIRSTNAME: name } : {}) },
   });
   if (!res.ok) console.error('follow-up list', res.status);
   if (!res.ok && res.status !== 400) return;                             // stays 'pending' for the retry
   await db(`/rest/v1/cap_signups?id=eq.${r.id}`, 'PATCH', res.ok
-    ? { sync_status: 'synced', synced_at: new Date().toISOString() }
+    ? { sync_status: 'synced', synced_at: new Date(now()).toISOString() }
     : { sync_status: 'failed', sync_error: 'Brevo refused this contact (400)' });
 }
 
-/* Brevo keeps one opt-out list for single emails and another for campaigns. Leaving either one has to mean leaving both. */
-export async function stopFollowUps(db: Database, env: Env, doFetch: Fetch, email: string) {
-  if (!env.get('BREVO_API_KEY')) return;
-  const list = env.get('BREVO_LIST_ID');
-  const res = await brevo(env, doFetch, `/contacts/${encodeURIComponent(email)}?identifierType=email_id`,
-    { emailBlacklisted: true, ...(list ? { unlinkListIds: [Number(list)] } : {}) }, 'PUT');
-  // 404: they never opened the guide, so Brevo has no contact to block. Anything else: fail, so it is tried again.
+/* They left, at the time Brevo says (null: now). Marks every sign-up made before that, and our contact list.
+   Brevo keeps one opt-out list for single emails and another for campaigns. Leaving either one has to mean leaving both.
+   If they've confirmed a newer sign-up since, they're back, and Brevo is left alone. */
+export async function stopFollowUps(db: Database, env: Env, doFetch: Fetch, email: string, at: string | null) {
+  const { newer } = await db('/rest/v1/rpc/guide_unsubscribe', 'POST', { p_email: email, p_at: at }) as Row;
+  if (newer || !env.get('BREVO_API_KEY')) return;
+  const contact = `/contacts/${encodeURIComponent(email)}?identifierType=email_id`;
+  const res = await brevo(env, doFetch, contact, { emailBlacklisted: true }, 'PUT');
+  // 404: they never confirmed, so Brevo has no contact to block. Anything else: fail, so it is tried again.
   if (!res.ok && res.status !== 404) throw new Error(`follow-up block ${res.status}`);
+  // Blocked is what counts. Coming off the lists is extra, one at a time, because Brevo may refuse a list they were never on.
+  await Promise.allSettled(lists(env, 'BREVO_LIST_ID', 'BREVO_EVENTS_LIST_ID').map((list) => brevo(env, doFetch, contact, { unlinkListIds: [list] }, 'PUT')));
   await db('/rest/v1/cap_signups?' + new URLSearchParams({ email: 'eq.' + email, sync_status: 'eq.synced', unsubscribed_at: 'not.is.null' }),
     'PATCH', { sync_status: 'held' });
 }

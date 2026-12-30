@@ -3,10 +3,10 @@
 // Checks, in order: CORS origin, method, body size, honeypot + "too fast", field
 // validation, consent version, Turnstile siteverify (server-side), then insert.
 // Source 'free-guide' also emails the guide (../_shared/guide.ts) and returns the PDF link.
-// Other sign-ups land with sync_status 'held': no email tool is connected for them yet.
+// Every other gasnoir.digital form gets "Confirm your email" while confirm_on is on in cal_state. Nobody joins a list before they confirm.
 // No IP address is stored or sent anywhere.
 
-import { database, databaseKey, type Env, pdfLink, sendGuide, tellJerome } from '../_shared/guide.ts';
+import { canSend, claimEmail, type Database, database, databaseKey, type Env, pdfLink, type Row, sendEmail, sendWaiting, tellJerome } from '../_shared/guide.ts';
 
 type Fetch = typeof fetch;
 
@@ -18,7 +18,7 @@ export const SITE_CONFIG: Record<string, SiteCfg> = {
   'gasnoir.digital': {
     origins: ['https://gasnoir.digital', 'https://www.gasnoir.digital'],
     hostnames: ['gasnoir.digital', 'www.gasnoir.digital'],
-    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft'],
+    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft', 'gnd-events-2027-01-v1-draft'],
     secretEnv: 'TURNSTILE_SECRET',
   },
   'gasnoir.ca': {
@@ -45,11 +45,19 @@ export const CONSENT: Record<string, string> = {
   'gnd-guide-2026-12-v1-draft':
     'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ' +
     'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
+  'gnd-events-2027-01-v1-draft':
+    'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. ' +
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
   // GNA: word for word the visible consent line in "businesses/gas-noir-apparel/gas-noir-apparel website assets /"
   // index.html + about.html (#signup-consent-text). Fill {{GNA_MAILING_ADDRESS}} in both places together.
   'gna-list-2026-12-v1-draft':
     'Yes, email me drops, restocks and event news from Gas Noir. I can unsubscribe anytime. Gas Noir, {{GNA_MAILING_ADDRESS}}, gasnoir.ca. Privacy policy.',
 };
+
+// The middle word of a gasnoir.digital wording says which forms may use it. Anything not named here uses the list wording.
+const WORDING: Record<string, string> = { 'free-guide': 'guide', 'events-calendar': 'events', 'events-organizer': 'events' };
+// These never expect a reply, so once a confirm email is on its way Jerome doesn't need a lead row for them.
+const NO_LEAD = ['events-calendar', 'events-organizer', 'blog-newsletter'];
 
 function json(status: number, body: unknown, origin: string | null): Response {
   const h: Record<string, string> = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin' };
@@ -75,8 +83,23 @@ export async function verifyTurnstile(token: string, secret: string, doFetch: Fe
   return { ok: true };
 }
 
+/* Jerome's switch. If it can't be read, it counts as off: the sign-up is saved as before, and he gets the lead row. */
+const confirmOn = (db: Database) => db('/rest/v1/cal_state?select=confirm_on').then(([s]) => s?.confirm_on === true, () => false);
+
+/* The confirm email to send now, if there is one, and what the page should say. A repeat of the same sign-up makes no new row,
+   so it reads the saved one and never sends a second email. */
+async function confirmEmail(db: Database, clientId: string, created?: Row): Promise<{ row?: Row; confirm: 'sent' | 'tomorrow' }> {
+  try {
+    const row = created && await claimEmail(db, created.id);
+    if (row) return { row, confirm: 'sent' };
+    const [saved] = await db('/rest/v1/cap_signups?select=guide_status,guide_attempts&client_id=eq.' + clientId);
+    const waits = saved.guide_status === 'none' || (saved.guide_status === 'pending' && saved.guide_attempts === 0);
+    return { confirm: waits ? 'tomorrow' : 'sent' };
+  } catch { return { confirm: 'sent' }; }                                // it's saved and waiting, so the next retry run sends it
+}
+
 /* `later` keeps the function alive for work the visitor shouldn't wait for (EdgeRuntime.waitUntil). */
-export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, later: (p: Promise<unknown>) => void = () => {}): Promise<Response> {
+export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, later: (p: Promise<unknown>) => void = () => {}, now: () => number = Date.now): Promise<Response> {
   const origin = req.headers.get('Origin');
   const originOk = !!origin && ALLOWED_ORIGINS.includes(origin);
 
@@ -121,6 +144,8 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, lat
   if (!consentText || !siteCfg.consentVersions.includes(version)) return json(400, { error: 'consent_version' }, origin);
   const source = str(b.source, 60).toLowerCase();
   if (!/^[a-z0-9-]{1,60}$/.test(source)) return json(400, { error: 'source' }, origin);
+  const wording = /^gnd-([a-z]+)-/.exec(version)?.[1];
+  if (wording && wording !== (WORDING[source] ?? 'list')) return json(400, { error: 'consent_version' }, origin);
   const location = LOCATIONS.includes(str(b.location, 20)) ? str(b.location, 20) : 'inline';
   const page = clean(str(b.page, 300));
   if (!page.startsWith('/')) return json(400, { error: 'page' }, origin);
@@ -142,6 +167,9 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, lat
 
   const gnd = site === 'gasnoir.digital';
   const guide = gnd && source === 'free-guide';
+  const db = database(env, doFetch);
+  const confirm = gnd && !guide && canSend(env) && await confirmOn(db);
+  const emailed = guide || confirm;
   const row = {
     client_id: clientId,
     site,
@@ -149,19 +177,19 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, lat
     first_name: firstName,
     consent_text: consentText,
     consent_version: version,
-    consented_at: new Date().toISOString(),
+    consented_at: new Date(now()).toISOString(),
     source,
     location,
     page,
     src,
     sync_status: env.get('ESP_SYNC') === 'on' ? 'pending' : 'held',
-    ...(guide ? { guide_status: 'pending', guide_token: crypto.randomUUID() } : {}),
+    ...(emailed ? { guide_status: 'pending', guide_token: crypto.randomUUID() } : {}),
   };
   // sb_secret_ keys go in `apikey` only; a legacy JWT key also goes in Authorization.
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     apikey: dbKey,
-    Prefer: 'resolution=ignore-duplicates,return=' + (guide ? 'representation' : 'minimal'),
+    Prefer: 'resolution=ignore-duplicates,return=' + (emailed ? 'representation' : 'minimal'),
   };
   if (dbKey.split('.').length === 3) headers.Authorization = 'Bearer ' + dbKey;
 
@@ -180,15 +208,16 @@ export async function handle(req: Request, env: Env, doFetch: Fetch = fetch, lat
   if (!gnd) return json(200, { ok: true }, origin);
 
   // A repeat of the same sign-up returns no row, so it never sends a second email.
-  const [created] = guide ? await ins.json().catch(() => []) : [];
-  const db = database(env, doFetch);
+  const [created] = emailed ? await ins.json().catch(() => []) : [];
+  const first = confirm ? await confirmEmail(db, clientId, created) : null;
   later(Promise.allSettled([
-    tellJerome(db, {
+    !(confirm && NO_LEAD.includes(source)) && tellJerome(db, {
       id: clientId, kind: guide ? 'optin' : 'newsletter', email, name: firstName, page,
       referrer: src && 'src=' + src, message: guide ? 'Signed up for the free guide.'
         : source === 'home-lets-build' ? 'From the home page, which says "Drop your email and we\'ll reach out." They expect a reply.' : 'Joined the email list.',
     }),
-    created && sendGuide(db, env, doFetch, created.id),
+    guide && created && sendWaiting(db, env, doFetch, created.id),
+    first?.row && sendEmail(db, env, doFetch, first.row),
   ]));
-  return json(200, guide ? { ok: true, pdfUrl: await pdfLink(db, env) } : { ok: true }, origin);
+  return json(200, { ok: true, ...(guide ? { pdfUrl: await pdfLink(db, env) } : first ? { confirm: first.confirm } : {}) }, origin);
 }

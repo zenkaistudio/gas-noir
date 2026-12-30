@@ -1,0 +1,292 @@
+// The whole sign-up trip, capture and guide together, on the test stage: real SQL, fake Brevo. Numbers are the spec's (section 11).
+import { assert, assertEquals, assertMatch } from 'jsr:@std/assert@1';
+import { CONSENT, handle as capture, SITE_CONFIG } from '../capture/handler.ts';
+import { handle as guide } from '../guide/handler.ts';
+import { stage } from './stage.ts';
+
+type Stage = Awaited<ReturnType<typeof stage>>;
+const ADA = 'ada@example.test', GUIDE_LIST = 7, EVENTS_LIST = 8, SECRET = { 'x-guide-secret': 'test-secret' };
+const EVENTS = 'gnd-events-2027-01-v1-draft', LIST = 'gnd-list-2026-12-v1-draft', GUIDE = 'gnd-guide-2026-12-v1-draft';
+const FORMS: Record<string, string> = { 'events-calendar': EVENTS, 'events-organizer': EVENTS, 'free-guide': GUIDE, 'blog-newsletter': LIST, 'home-lets-build': LIST };
+
+async function open(confirmOn = true) {
+  const s = await stage();
+  await s.sql(`update cal_state set confirm_on = ${confirmOn}`);
+  return s;
+}
+const signUp = (s: Stage, source = 'events-calendar', over = {}) => s.call(capture, 'capture', {
+  site: 'gasnoir.digital', client_id: crypto.randomUUID(), email: ADA, consent: true, consent_version: FORMS[source], source, location: 'inline',
+  page: '/' + source + '/', elapsed_ms: 5000, website: '', turnstile_token: 'tok', ...over,
+});
+const token = (s: Stage) => /[#?]t=([0-9a-f-]{36})/.exec(s.brevo.emails.at(-1)!.htmlContent)![1];
+const press = (s: Stage, t = token(s)) => s.call(guide, 'guide/open', { token: t });
+const retry = (s: Stage) => s.call(guide, 'guide/retry', {}, SECRET);
+const leave = (s: Stage, at = s.now()) => s.call(guide, 'guide/unsubscribe', { event: 'unsubscribe', email: ADA, ts_event: Math.floor(at / 1000) }, SECRET);
+const join = async (s: Stage, source = 'events-calendar') => { await signUp(s, source); await press(s); await s.rpc('cal_contacts_add', { p_limit: 50 }); };
+const contact = async (s: Stage) => (await s.sql('select tags, email_status from net_contacts where email = $1', [ADA]))[0];
+const leads = async (s: Stage) => (await s.sql('select kind, message from gnd_site_requests order by created_at')).map((r) => r.kind);
+const DAY = 24 * 60;
+
+Deno.test('B2 F4: calendar sign-up, press the button, on the events list only', async () => {
+  await using s = await open();
+  assertEquals((await signUp(s)).body, { ok: true, confirm: 'sent' });
+  assertEquals([s.brevo.emails.length, s.brevo.emails[0].subject, s.brevo.contacts.size], [1, 'Confirm your email', 0]);
+  assertMatch(s.brevo.emails[0].htmlContent, /href="https:\/\/gasnoir\.digital\/events\/confirm\/#t=[0-9a-f-]{36}"/);
+  assertEquals((await press(s)).body, { state: 'confirmed' });
+  const c = s.brevo.contacts.get(ADA)!;
+  assertEquals([c.listIds, 'GUIDE_CODE' in c.attributes], [[EVENTS_LIST], false]);
+});
+
+Deno.test('F4: a guide reader who also joins the calendar keeps their guide code, and only the guide form joins the guide list', async () => {
+  await using s = await open();
+  await signUp(s, 'free-guide');
+  const code = token(s);
+  assertEquals(Object.keys((await press(s)).body), ['state', 'pdfUrl']);
+  s.wait(5);
+  await signUp(s);
+  await press(s);
+  assertEquals([s.brevo.contacts.get(ADA)!.listIds, s.brevo.contacts.get(ADA)!.attributes.GUIDE_CODE], [[GUIDE_LIST, EVENTS_LIST], code]);
+});
+
+Deno.test('B3 F29: without the press nobody joins anything, whichever form somebody typed the address into', async () => {
+  await using s = await open();
+  for (const source of ['events-calendar', 'blog-newsletter', 'free-guide']) await signUp(s, source);
+  const visit = await guide(new Request('https://fn.example/guide/open?t=' + token(s), { headers: { Origin: 'https://gasnoir.digital' } }), s.env, s.fetch, s.later, s.now);
+  assertEquals(visit.status, 405);
+  s.wait(20);
+  await retry(s);
+  assertEquals(await s.rpc('cal_contacts_add', { p_limit: 50 }), { added: 0, failed: 0 });
+  assertEquals([s.brevo.contacts.size, s.brevo.emails.length, await contact(s)], [0, 3, undefined]);
+});
+
+Deno.test('F5: unsubscribing before confirming counts, and the emailed link is old after that', async () => {
+  await using s = await open();
+  await signUp(s);
+  s.wait(60);
+  assertEquals((await leave(s)).status, 200);
+  assertEquals((await press(s)).body, { state: 'old' });
+  assertEquals([s.brevo.contacts.size, (await s.sql('select addr from net_suppressions'))[0].addr], [0, ADA]);
+});
+
+Deno.test('F6: a late unsubscribe leaves a newer confirmed sign-up alone, here and in Brevo, and so does the next retry', async () => {
+  for (const firstNoticeFailed of [false, true]) {
+    await using s = await open();
+    await join(s);
+    s.wait(8 * DAY);
+    const left = s.now();
+    s.brevo.contacts.get(ADA)!.emailBlacklisted = true;                                 // Brevo does this itself, then tells us
+    if (firstNoticeFailed) { s.brevo.fail = 503; assertEquals((await leave(s, left)).status, 429); s.brevo.fail = 0; }
+    s.wait(DAY);
+    await join(s);
+    s.wait(20);
+    if (firstNoticeFailed) await retry(s);                                              // before Brevo calls again
+    assertEquals((await leave(s, left)).status, 200);
+    await retry(s);
+    assertEquals(await s.sql('select unsubscribed_at is not null as left, sync_status from cap_signups order by created_at'),
+      [{ left: true, sync_status: 'held' }, { left: false, sync_status: 'synced' }]);
+    assertEquals([s.brevo.on(EVENTS_LIST), (await contact(s)).email_status], [[ADA], 'ok']);
+  }
+});
+
+Deno.test('F15: a 24-hour Brevo outage loses no email, and nobody gets two', async () => {
+  await using s = await open();
+  s.brevo.fail = 503;
+  await signUp(s);
+  assertEquals(typeof (await signUp(s, 'free-guide', { email: 'bo@example.test' })).body.pdfUrl, 'string');
+  for (let run = 0; run < 32 * 4; run++) {
+    s.wait(15);
+    if (run === 24 * 4) s.brevo.fail = 0;
+    await retry(s);
+  }
+  assertEquals(s.brevo.emails.map((e) => e.to[0].email).sort(), [ADA, 'bo@example.test']);
+});
+
+Deno.test('F16: used, old and unknown links each get their own answer, and a guide reader always gets the PDF', async () => {
+  await using s = await open();
+  await signUp(s);
+  assertEquals([(await press(s)).body, (await press(s)).body], [{ state: 'confirmed' }, { state: 'already' }]);
+  s.wait(5);
+  await leave(s);
+  assertEquals((await press(s)).body, { state: 'old' });
+  assertEquals(await press(s, crypto.randomUUID()), { status: 404, body: { error: 'link' } });
+  await signUp(s, 'free-guide', { email: 'bo@example.test' });
+  for (const state of ['confirmed', 'already']) {
+    const { body } = await press(s);
+    assertEquals([body.state, body.pdfUrl.includes('/guides/wheres-the-money.pdf')], [state, true]);
+  }
+});
+
+Deno.test('F17: gasnoir.ca sign-ups get no email, even with the switch on', async () => {
+  await using s = await open();
+  CONSENT['test-gna'] = 'Yes, email me the drops. Gas Noir, 2 Test Ave, Toronto.';
+  SITE_CONFIG['gasnoir.ca'].consentVersions.push('test-gna');
+  s.turnstile.hostname = 'gasnoir.ca';
+  const body = { site: 'gasnoir.ca', client_id: crypto.randomUUID(), email: ADA, consent: true, consent_version: 'test-gna', source: 'events-calendar', page: '/', elapsed_ms: 5000, turnstile_token: 'tok' };
+  assertEquals((await s.call(capture, 'capture', body, { Origin: 'https://gasnoir.ca' })).body, { ok: true });
+  s.wait(20);
+  await retry(s);
+  assertEquals([s.brevo.emails.length, (await s.sql('select guide_status from cap_signups'))[0].guide_status, await leads(s)], [0, 'none', []]);
+});
+
+Deno.test('F19: switch off, or unreadable → the sign-up is kept, no email, and Jerome gets the lead row', async () => {
+  for (const broken of [null, /cal_state/]) {
+    await using s = await open(broken !== null);
+    s.broken = broken;
+    assertEquals((await signUp(s)).body, { ok: true });
+    assertEquals([s.brevo.emails.length, (await s.sql('select * from cap_signups')).length, await leads(s)], [0, 1, ['newsletter']]);
+  }
+});
+
+Deno.test('F20: an answer lost on any try, the fifth included, still sends one email', async () => {
+  for (let lost = 1; lost <= 5; lost++) {
+    await using s = await open();
+    const row = async () => (await s.sql('select guide_status as status, guide_attempts as tries from cap_signups'))[0];
+    const next = (n: number) => { s.brevo.fail = n < lost ? 503 : 0; s.brevo.mute = n === lost; };      // refused until the one whose answer gets lost
+    next(1);
+    await signUp(s, lost % 2 ? 'events-calendar' : 'free-guide');
+    for (let r = await row(); r.tries < lost; r = await row()) { next(r.tries + 1); s.wait(15); await retry(s); }
+    assertEquals([s.brevo.emails.length, await row()], [1, { status: 'sending', tries: lost }]);
+    s.brevo.mute = false;
+    s.wait(15);
+    await retry(s);
+    assertEquals([s.brevo.emails.length, await row()], [1, { status: 'sent', tries: lost }]);
+  }
+});
+
+Deno.test('F25: leaving on either side stops both: leave in February, confirm in March, leave again two weeks later', async () => {
+  await using s = await open();
+  await join(s);
+  assert((await contact(s)).tags.includes('gasnoir-list-email'));
+  s.at('2027-02-10T15:00:00Z');
+  await leave(s);                                                                       // from the monthly email
+  assertEquals([s.brevo.on(EVENTS_LIST), (await contact(s)).email_status], [[], 'unsubscribed']);
+  s.at('2027-03-05T15:00:00Z');
+  await join(s);
+  assertEquals([s.brevo.on(EVENTS_LIST), (await contact(s)).email_status], [[ADA], 'ok']);
+  s.at('2027-03-19T15:00:00Z');
+  await s.rpc('net_opt_out', { p_email: ADA, p_at: new Date(s.now()).toISOString(), p_source: 'STOP' });     // from one of our own messages
+  s.wait(15);
+  assertEquals(await s.rpc('cal_mirror_optouts'), [ADA]);
+  await retry(s);                                                                       // blocks them in Brevo
+  assertEquals([s.brevo.on(EVENTS_LIST), (await contact(s)).email_status], [[], 'unsubscribed']);
+});
+
+Deno.test('F27: an old guide link pressed after an unsubscribe changes nothing', async () => {
+  await using s = await open();
+  await join(s, 'free-guide');
+  s.wait(DAY);
+  await leave(s);
+  const before = [await s.sql('select * from cap_signups'), await s.sql('select * from net_suppressions'), structuredClone(s.brevo.contacts)];
+  s.wait(DAY);
+  const { body } = await press(s);
+  assertEquals([body.state, typeof body.pdfUrl], ['old', 'string']);
+  assertEquals([await s.sql('select * from cap_signups'), await s.sql('select * from net_suppressions'), s.brevo.contacts], before);
+});
+
+Deno.test('F28: someone who unsubscribed and came back for the guide alone gets no invites', async () => {
+  await using s = await open();
+  await join(s);
+  s.wait(DAY);
+  await leave(s);
+  s.wait(DAY);
+  await join(s, 'free-guide');
+  const c = await contact(s);
+  assertEquals([c.email_status, c.tags.includes('gasnoir-list-email'), s.brevo.on(GUIDE_LIST)], ['ok', false, [ADA]]);
+});
+
+Deno.test('sign-up: leaving works for someone who was never on the guide list, and takes them off the one they were on', async () => {
+  await using s = await open();
+  await join(s);
+  s.wait(5);
+  assertEquals((await leave(s)).status, 200);
+  assertEquals([s.brevo.contacts.get(ADA)!.listIds, s.brevo.contacts.get(ADA)!.emailBlacklisted], [[], true]);
+});
+
+Deno.test('sign-up: once Brevo has blocked them, losing the connection on the list part does not ask for another call', async () => {
+  await using s = await open();
+  await join(s);
+  s.wait(5);
+  const real = s.fetch;
+  s.fetch = ((url: string, init?: RequestInit) => /unlinkListIds/.test(String(init?.body)) ? Promise.reject(new TypeError('no connection')) : real(url, init)) as typeof fetch;
+  assertEquals((await leave(s)).status, 200);
+  assertEquals([s.brevo.on(EVENTS_LIST), (await s.sql('select sync_status from cap_signups'))[0].sync_status], [[], 'held']);
+});
+
+Deno.test('sign-up: pressing send again sends another, up to 3 a day, and the fourth goes out tomorrow', async () => {
+  await using s = await open();
+  const answers = [];
+  for (let i = 0; i < 5; i++) { answers.push((await signUp(s)).body.confirm); s.wait(1); }
+  assertEquals([answers, s.brevo.emails.length], [['sent', 'sent', 'sent', 'tomorrow', 'tomorrow'], 3]);
+  s.wait(DAY);
+  await retry(s);
+  await retry(s);
+  assertEquals(s.brevo.emails.length, 4);                                               // one waits for tomorrow, not two
+  assertEquals((await press(s)).body, { state: 'confirmed' });
+});
+
+Deno.test('sign-up: the same sign-up sent twice sends one email and gets the same answer', async () => {
+  await using s = await open();
+  const again = { client_id: crypto.randomUUID() };
+  for (let i = 0; i < 2; i++) assertEquals((await signUp(s, 'blog-newsletter', again)).body, { ok: true, confirm: 'sent' });
+  assertEquals([s.brevo.emails.length, (await s.sql('select * from cap_signups')).length], [1, 1]);
+});
+
+Deno.test('sign-up: with a confirm email on its way, only the home page form still adds a lead row', async () => {
+  await using s = await open();
+  for (const source of ['events-calendar', 'events-organizer', 'blog-newsletter']) await signUp(s, source, { email: source + '@example.test' });
+  assertEquals(await leads(s), []);
+  assertEquals((await signUp(s, 'home-lets-build')).body, { ok: true, confirm: 'sent' });
+  assertEquals(await leads(s), ['newsletter']);
+});
+
+Deno.test('sign-up: each form takes only its own wording', async () => {
+  await using s = await open();
+  for (const [source, right] of Object.entries(FORMS)) for (const wording of [EVENTS, LIST, GUIDE]) {
+    const r = await signUp(s, source, { email: source + '@example.test', consent_version: wording });
+    assertEquals([r.status, r.body.error], wording === right ? [200, undefined] : [400, 'consent_version'], source + ' ' + wording);
+  }
+});
+
+Deno.test('sign-up: after five refused tries Jerome is told once which email it was', async () => {
+  await using s = await open();
+  s.brevo.fail = 503;
+  await signUp(s);
+  for (let run = 0; run < 40 * 4; run++) { s.wait(15); await retry(s); }
+  const told = await s.sql('select message from gnd_site_requests');
+  assertEquals(told.length, 1);
+  assertMatch(told[0].message, /^The confirm email to ada@example\.test failed after 5 tries/);
+});
+
+Deno.test('sign-up: after a spam complaint or a bounce nothing brings them back, and a guide reader still gets the PDF', async () => {
+  const told = (s: Stage, event: string) => s.call(guide, 'guide/unsubscribe', { event, email: 'Ada@Example.test', ts_event: Math.floor(s.now() / 1000) }, SECRET);
+  for (const event of ['spam', 'hard_bounce']) {
+    await using s = await open();
+    await join(s);
+    s.wait(DAY);
+    s.brevo.contacts.get(ADA)!.emailBlacklisted = true;                                 // Brevo does this itself, then tells us
+    s.broken = /net_suppress/;
+    assertEquals((await told(s, event)).status, 429);
+    s.broken = null;
+    assertEquals((await told(s, event)).status, 200);
+    s.wait(DAY);
+    for (const [source, pdf] of [['events-calendar', 'undefined'], ['free-guide', 'string']]) {
+      await signUp(s, source);
+      const { body } = await press(s);
+      assertEquals([body.state, typeof body.pdfUrl], ['blocked', pdf], event + ' ' + source);
+    }
+    s.wait(20);
+    await retry(s);
+    const c = s.brevo.contacts.get(ADA)!;
+    assertEquals([c.emailBlacklisted, c.listIds, s.brevo.on(EVENTS_LIST)], [true, [EVENTS_LIST], []], event);
+  }
+  // the same when the complaint comes in after they pressed, while Brevo couldn't take them yet
+  await using s = await open();
+  await signUp(s);
+  s.brevo.fail = 503;
+  assertEquals((await press(s)).body, { state: 'confirmed' });
+  await told(s, 'spam');
+  s.brevo.fail = 0;
+  s.wait(20);
+  await retry(s);
+  assertEquals([s.brevo.contacts.size, (await s.sql('select sync_status from cap_signups'))[0].sync_status], [0, 'held']);
+});
