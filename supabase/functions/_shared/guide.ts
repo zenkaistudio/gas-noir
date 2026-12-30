@@ -52,7 +52,7 @@ export function tellJerome(db: Database, row: Row) {
   return db('/rest/v1/gnd_site_requests?on_conflict=id', 'POST', row, 'resolution=ignore-duplicates,return=minimal');
 }
 
-function brevo(env: Env, doFetch: Fetch, path: string, body: unknown, method = 'POST') {
+export function brevo(env: Env, doFetch: Fetch, path: string, body: unknown, method = 'POST') {
   return doFetch('https://api.brevo.com/v3' + path, {
     method, signal: AbortSignal.timeout(10_000), body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json', 'api-key': env.get('BREVO_API_KEY')! },
