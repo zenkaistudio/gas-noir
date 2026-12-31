@@ -38,9 +38,10 @@ function open(kind = 'list', { person = () => ({}), scriptMs = 300, save = () =>
       const mine = round, { askAfter, solveAfter } = person(++tries), still = (f) => () => { if (mine === round) f(); };
       if (askAfter === undefined) return setTimer(still(() => cf.callback('tok')), 400);
       setTimer(still(() => {
-        page.boxes.push({ onScreen: !form.hidden, afterSaved: !done.hidden, prompt: null });
+        page.boxes.push({ onScreen: !form.hidden, afterSaved: !done.hidden, prompt: null, classes: [] });
         for (let i = 0; i < 2; i++) still(() => cf['before-interactive-callback']())();   // Cloudflare may say it twice, but not after a reset
         page.boxes.at(-1).prompt = byId['gn-status'].textContent;
+        page.boxes.at(-1).classes = ['saved', 'asking'].filter((c) => form.classList.contains(c));
         if (solveAfter !== undefined) setTimer(still(() => { cf['after-interactive-callback'](); cf.callback('tok'); }), solveAfter);
       }), askAfter);
     },
@@ -97,10 +98,13 @@ test('F33: a question from Cloudflare that comes late, or that they need two tri
     const last = p.boxes.at(-1);
     assert.deepEqual([last.afterSaved, last.onScreen], [true, true], kind);
     assert.match(last.prompt, /^One quick check that you're a person/);
+    assert.deepEqual(last.classes, ['saved', 'asking'], kind);                   // list.css goes by these two
     assert.deepEqual([p.sent, p.done.hidden, p.says('status')], [['save', 'confirm'], false, ''], kind);
     assert.match(p.says('done-title') + p.says('done-text'), /One more step/, kind);
   }
-  assert.match(read('css/list.css'), /\.saved>:not\(#gn-person\):not\(#gn-status\)\{display:none\}/);   // the rest of the form goes
+  const css = read('css/list.css');
+  assert.match(css, /\.saved>:not\(#gn-person\):not\(#gn-status\)\{display:none\}/);   // the rest of the form goes
+  assert.match(css, /\.saved:not\(\.asking\)>#gn-person\{height:0/);                  // the box only when there's no question in it
 });
 
 test('Cloudflare\'s script comes with the first thing they type, not before and not only when they send', () => {
@@ -120,7 +124,7 @@ test('the question never wipes out what the page had to say', async () => {
   assert.equal(p.says('status'), 'Sent. You\'re saved. If an email from us asks you to press a button, press it.');
   await p.after(200);                                                         // nobody answers: it asks three times, then stops
   assert.deepEqual([p.boxes.filter((b) => b.prompt.startsWith('One quick check')).length, p.form.classList.contains('asking')], [3, false]);
-  assert.equal(p.says('status'), 'Sent. You\'re saved. If an email from us asks you to press a button, press it.');
+  assert.equal(p.says('status'), 'Sent. You\'re saved. But the email with the button didn\'t go out. Tap the button above to try again.');
 
   const q = open('list', { save: () => 503, person: () => ({ askAfter: 6000, solveAfter: 3000 }) });
   q.fill();
@@ -148,6 +152,28 @@ test('back online: a guest is in, whatever still comes by email', async () => {
   assert.equal(await ends('rsvp'), 'Sent. You\'re in. If an email from us asks you to press a button, press it.');
   assert.equal(await ends('rsvp', { join_email: false }), 'Sent. You\'re in.');
   assert.equal(await ends('list', { consent_email: false, consent_sms: true, phone: '416 555 0123' }), 'Sent. You\'re in.');
+});
+
+test('back online, but nobody could ask for the button in time: the page says so once every try is over, and tapping again sends it', async () => {
+  for (const [kind, start] of [['list', 'Sent. You\'re saved.'], ['rsvp', 'Sent. You\'re in.']]) for (const away of [12, 30]) {
+    const p = open(kind, { person: () => ({ askAfter: 500, solveAfter: 4000 }) });
+    p.fill();
+    p.online = false;
+    await p.after(3);
+    p.tap();
+    await p.after(away);
+    p.back();
+    await p.after(90);
+    if (away === 12) {                                                         // the last try was still going, and they answered it
+      assert.deepEqual([p.sent, p.says('status')], [['save', 'confirm'], start + ' If an email from us asks you to press a button, press it.'], kind);
+      continue;
+    }
+    assert.deepEqual([p.sent, p.says('status')], [['save'], start + ' But the email with the button didn\'t go out. Tap the button above to try again.'], kind);
+    p.tap();
+    await p.after(20);
+    assert.deepEqual([p.sent.filter((x) => x === 'confirm').length, p.done.hidden], [1, false], kind);
+    assert.match(p.says('done-title') + p.says('done-text'), /One more step/, kind);
+  }
 });
 
 test('a phone that still has the old page and gets the new script: one sign-up, and it says so', async () => {

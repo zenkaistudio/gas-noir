@@ -29,6 +29,8 @@ Deno.test('D10: the two jobs are set, the 15-minute one gets the function to wor
   assertEquals([status, new Set(Object.values(body.steps))], [200, new Set(['ok'])]);
 
   const alerts = async () => (await s.sql(`select count(*)::int as n from gnd_site_requests where service = 'Events alert'`))[0].n;
+  // The job goes by the real clock, and on some days this month's email really is late. That alert is right, but not what's tested here.
+  await s.sql(`insert into cal_issues (month, status) values (cal_month_now(now()), 'skipped')`);
   await s.sql('update cal_state set last_tick_at = now()');
   await s.sql(jobs[1].command);
   assertEquals(await alerts(), 0);

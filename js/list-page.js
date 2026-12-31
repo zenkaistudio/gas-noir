@@ -30,7 +30,7 @@
   function inOneWord(r) { return r.ok ? r.confirm || '' : 'failed'; }
 
   /* Saves the sign-up and asks for the confirm email at the same time. Only the first one decides if they're in.
-     Resolves what GNList says, and when it saved: confirm, plus later (a promise) if confirm is still 'waiting'. */
+     Resolves what GNList says, and when it saved: confirm. If confirm is still 'waiting', or it didn't save, later is a promise of it. */
   function signUp(o) {
     var f = o.fields, answer = Promise.resolve('');
     if (o.conf && !f.website && joinsByEmail(o.kind, f) && !(root.GNList || require('./list-capture.js')).buildRow(o.kind, f, o.meta).error) {
@@ -41,7 +41,7 @@
       }).then(inOneWord);
     }
     return o.cap.submit(o.kind, f, o.meta, { client_id: o.id }).then(function (r) {
-      if (!r.ok) return r;
+      if (!r.ok) { r.later = answer; return r; }
       return firstAnswer(answer, o.asking, o.ms).then(function (now) {
         return now === 'waiting' ? { ok: true, confirm: now, later: answer } : { ok: true, confirm: now };
       });
@@ -116,22 +116,26 @@
     }) });
     form.addEventListener('input', S.loadTurnstile, { once: true });   // ready by the time they tap
   }
-  function resendConfirm() { if (conf && conf.queued()) conf.flush(); }   // in the background: it never shows that box
+  function resendConfirm() { return conf && conf.queued() ? conf.flush() : null; }   // in the background: it never shows that box
 
   // ---------- resend anything that couldn't go out ----------
-  var waits = [5000, 15000, 45000, 120000], tries = 0, timer = null, flushing = false, asksForConfirm = false;
+  var waits = [5000, 15000, 45000, 120000], tries = 0, timer = null, flushing = false, asksForConfirm = false, waiting = {};   // waiting: the sign-up on this device
   function retry() {
     if (flushing || !cap.queued()) return;
     flushing = true;
     cap.flush().then(function (sent) {
+      var start = '', line = '', w = waiting;
       flushing = false;
       if (sent && statusEl.getAttribute('data-queued') === '1') {
         statusEl.removeAttribute('data-queued');
         statusEl.className = 'status ok';
-        statusEl.textContent = 'Sent. You\'re ' + (asksForConfirm && kind === 'list' ? 'saved.' : 'in.')
-          + (asksForConfirm ? ' If an email from us asks you to press a button, press it.' : '');
+        start = 'Sent. You\'re ' + (asksForConfirm && kind === 'list' ? 'saved.' : 'in.');
+        statusEl.textContent = line = start + (asksForConfirm ? ' If an email from us asks you to press a button, press it.' : '');
       }
-      if (sent) resendConfirm();
+      var again = sent ? resendConfirm() : null;
+      if (line && asksForConfirm) Promise.all([w.later, again]).then(function () {   // every try is over, and it's still on this device
+        if (conf.has(w.id) && statusEl.textContent === line) statusEl.textContent = start + ' But the email with the button didn\'t go out. Tap the button above to try again.';
+      });
       if (cap.queued() && tries < waits.length) { clearTimeout(timer); timer = setTimeout(retry, waits[tries++]); }
     });
   }
@@ -209,6 +213,7 @@
       }
       if (r.error) { showError(r.error); return; }
       if (r.queued) {
+        waiting = { id: clientId, later: r.later };
         statusEl.className = 'status';
         statusEl.setAttribute('data-queued', '1');
         statusEl.textContent = 'No connection right now. Your details are saved on this device and will send as soon as you\'re back online.';

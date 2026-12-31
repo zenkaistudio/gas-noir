@@ -415,6 +415,12 @@ const typed = (s: Stage, row = {}) => s.fetch('https://db.example/rest/v1/net_si
   body: JSON.stringify({ client_id: crypto.randomUUID(), kind: 'list', full_name: 'Ada Osei', email: ADA, consent_email: true, groups: ['food'], ...row }) });
 const reach = async (s: Stage, ...audience: string[]) => (await s.sql(`select net_eligible(c, 'email', $2) as ok from net_contacts c where email = $1`, [ADA, audience]))[0]?.ok;
 const added = (s: Stage) => s.rpc('cal_contacts_add', { p_limit: 50 });
+/* What the page does: the sign-up itself, and the button asked for with the same id. */
+const joins = async (s: Stage, source = 'list-page', row = {}) => {
+  const client_id = crypto.randomUUID();
+  await typed(s, { client_id, ...row });
+  await signUp(s, source, { client_id, first_name: 'Ada' });
+};
 
 Deno.test('F33: from /list/, the button in the email turns a typed address into one we may write to, with everything they picked kept', async () => {
   await using s = await open();
@@ -445,8 +451,7 @@ Deno.test('F33: a friend who was only a phone number signs up with their email: 
   for (const buttonFirst of [true, false]) {
     await using s = await open();
     await s.rpc('net_upsert_contact', { c: { full_name: 'Ada from church', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
-    await typed(s, { phone: '416 555 0123', consent_sms: true });
-    await signUp(s, 'list-page', { first_name: 'Ada' });
+    await joins(s, 'list-page', { phone: '416 555 0123', consent_sms: true });
     const [{ id, status }] = await s.sql('select id, status from net_signups');
     assertEquals(status, 'needs_review');
     const button = async () => { assertEquals((await press(s)).body, { state: 'confirmed' }); assertEquals(await added(s), { added: 1, failed: 0 }); };
@@ -459,28 +464,35 @@ Deno.test('F33: a friend who was only a phone number signs up with their email: 
   }
 });
 
-Deno.test('F33: Jerome\'s yes never joins two people because somebody typed the wrong address', async () => {
-  await using s = await open();
-  await join(s);                                                              // Ada is on the calendar's list
-  s.wait(10 * DAY);
-  await s.rpc('net_upsert_contact', { c: { full_name: 'Ama', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
-  await typed(s, { full_name: 'Ama', phone: '416 555 0123', consent_sms: true });   // Ama's number with Ada's address
-  await signUp(s, 'list-page', { first_name: 'Ama' });                        // Ada doesn't press this one
-  assertEquals((await s.sql('select net_approve_signup(id) as now from net_signups'))[0].now, 'needs_review');
-  assertEquals([await s.sql('select phone, email from net_contacts order by email'), await reach(s, 'inner-circle')],
-    [[{ phone: null, email: ADA }, { phone: '+14165550123', email: null }], false]);
+Deno.test('F33: Jerome\'s yes never joins two people because somebody typed the wrong address, also when its owner joins on their own', async () => {
+  for (const known of [true, false]) for (const own of ['list-page', 'rsvp-page', null]) {
+    await using s = await open();
+    if (known) await join(s);                                                 // Ada is on the calendar's list already
+    s.wait(10 * DAY);
+    await s.rpc('net_upsert_contact', { c: { full_name: 'Ama', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
+    await joins(s, 'list-page', { full_name: 'Ama', phone: '416 555 0123', consent_sms: true });   // Ama's number with Ada's address: Ada ignores that button
+    const [{ id }] = await s.sql('select id from net_signups');
+    if (own) {
+      s.wait(2 * DAY);
+      await joins(s, own, own === 'rsvp-page' ? { kind: 'rsvp', event_code: 'birthday-2027', join_email: true } : {});
+      assertEquals((await press(s)).body, { state: 'confirmed' });
+      await added(s);
+    }
+    const said = (await s.sql('select net_approve_signup($1) as now', [id]))[0].now, why = JSON.stringify([known, own]);
+    if (!known && !own) { assertEquals([said, await reach(s, 'all')], ['promoted', false], why); continue; }   // nobody else has that address: he took it for his friend, but it's no yes to the whole list
+    assertEquals([said, await reach(s, 'inner-circle')], ['needs_review', false], why);
+    assertEquals(await s.sql('select phone, email from net_contacts order by email'), [{ phone: null, email: ADA }, { phone: '+14165550123', email: null }], why);
+  }
 });
 
 Deno.test('F33: a friend who first joined /list/ with only their email, then RSVPs with the phone Jerome has: his yes makes them one', async () => {
   await using s = await open();
   await s.rpc('net_upsert_contact', { c: { full_name: 'Ada from church', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
-  await typed(s);
-  await signUp(s, 'list-page', { first_name: 'Ada' });
+  await joins(s);
   await press(s);
   await added(s);
   s.wait(3 * DAY);
-  await typed(s, { kind: 'rsvp', event_code: 'birthday-2027', phone: '416 555 0123', consent_sms: true, join_email: true });
-  await signUp(s, 'rsvp-page', { first_name: 'Ada' });
+  await joins(s, 'rsvp-page', { kind: 'rsvp', event_code: 'birthday-2027', phone: '416 555 0123', consent_sms: true, join_email: true });
   await press(s);
   await added(s);
   const yes = `select net_approve_signup(id) as now from net_signups where kind = 'rsvp'`;
