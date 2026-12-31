@@ -47,13 +47,13 @@ fieldset>.err:not(:empty){padding:0 0 16px}.who{margin-top:34px}.who>p:first-chi
 .sessions input:checked+span{background:var(--steel);border-color:var(--steel);color:#0f1114}.sessions input:checked+span i{color:#0f1114}
 input:focus-visible+span{outline:3px solid var(--ink);outline-offset:3px}
 @media(min-width:760px){.sessions{grid-template-columns:repeat(3,minmax(0,1fr))}.sessions span{padding:26px 24px 28px;gap:10px}.sessions b{font-size:36px}}
-.sheet{background:var(--hole) 0 9px/24px 12px repeat-x,var(--hole) 0 calc(100% - 9px)/24px 12px repeat-x,var(--film);padding:32px 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 12px}
+.sheet{background:var(--hole) 0 9px/24px 12px repeat-x,var(--hole) 0 calc(100% - 9px)/24px 12px repeat-x,var(--film);padding:32px 12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 12px}
 .fr{display:block;position:relative;background:linear-gradient(var(--steel),var(--steel)) 0/0 100% no-repeat,#6b6e74;isolation:isolate;transition:background-size .4s var(--io)}
 .fr img{width:100%;aspect-ratio:3/2;object-fit:cover;mix-blend-mode:multiply;filter:brightness(1.05) contrast(1.15)}
 .fr svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.fr path{stroke:var(--ink);stroke-width:13;stroke-dasharray:1;stroke-dashoffset:1;opacity:0;transition:stroke-dashoffset .35s var(--e),opacity 0s .35s}
-.sheet b{display:block;padding:10px 2px 0;font-size:18px;letter-spacing:-.02em}
+.sheet b{display:block;padding:10px 2px 0;font-size:clamp(14px,4.3vw,18px);letter-spacing:-.02em}
+@media(max-width:359px){.sheet{gap:16px 8px;padding-inline:8px}.sheet b{font-size:13px}}
 .sheet input:checked+.fr{background-size:100% 100%}.sheet input:checked+.fr path{stroke-dashoffset:0;opacity:1;transition-delay:.15s,0s}
-@media(min-width:760px){.sheet{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(hover:hover) and (pointer:fine){.sessions label:hover span{border-color:var(--ink)}.sheet label:hover b{text-decoration:underline;text-underline-offset:5px}.btn:hover{background:#6ea1cb}}
 .you-f{max-width:820px}.two{display:grid;gap:16px;margin-bottom:16px}
 @media(min-width:640px){.two{grid-template-columns:repeat(2,minmax(0,1fr))}}

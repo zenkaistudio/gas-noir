@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const S = require('../shoot/shoot.js');
 
-const good = { session: 'hour', times: ['morning', 'evening'], name: ' Ada Lovelace ', email: 'ada@example.com', phone: '416 555 0123',
+const good = { session: 'hour', times: ['midday', 'evening'], name: ' Ada Lovelace ', email: 'ada@example.com', phone: '416 555 0123',
   instagram: '@ada', want: 'Headshots', photo_ok: false, who: 'adult', code: '' };
 const mk = (o) => S.build(Object.assign({}, good, o));
 
@@ -14,6 +14,17 @@ test('no price is public until Jerome confirms them (Dec 24: "hide prices until 
     assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../shoot', f), 'utf8'), /\$\s?\d{2}/, f);
   }
   assert.match(fs.readFileSync(path.join(__dirname, '../shoot/index.html'), 'utf8'), /We&rsquo;re still confirming prices/);
+});
+
+test('the date and hours are Sunday, January 24, 12 to 10 PM everywhere (Jerome, Dec 30)', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../shoot/index.html'), 'utf8').replace(/&nbsp;/g, ' ');
+  const js = fs.readFileSync(path.join(__dirname, '../shoot/shoot.js'), 'utf8');
+  assert.match(page, /<title>Photo Shoot, Sunday January 24 /);
+  assert.match(page, /class="lead">[^<]*Sunday, January 24, 12 to 10 PM/);
+  assert.doesNotMatch(page, /January(%20| )17|value="morning"/);
+  assert.doesNotMatch(js, /January 17/);
+  assert.doesNotMatch(page + js, /hours are (being )?set|set the hours/i);
+  assert.strictEqual(new Date(2027, 0, 24).getDay(), 0);
 });
 
 test('session wording matches what Jerome gave', () => {
@@ -29,8 +40,8 @@ test('a paid request lands in the right columns', () => {
   assert.strictEqual(r.email, 'ada@example.com');
   assert.strictEqual(r.business, '@ada');
   assert.strictEqual(r.budget, undefined);
-  assert.match(r.service, /^Jan 17 shoot: The hour\. One hour/);
-  assert.strictEqual(r.times, 'Morning, Evening');
+  assert.match(r.service, /^Jan 24 shoot: The hour\. One hour/);
+  assert.strictEqual(r.times, 'Midday, Evening');
   assert.match(r.message, /^PAID SESSION, The hour \(no price shown when they signed up\)$/m);
   assert.match(r.message, /Phone: 416 555 0123/);
   assert.match(r.message, /Wants: Headshots/);
@@ -42,6 +53,7 @@ test('each missing answer names its own field', () => {
   assert.strictEqual(mk({ session: 'free' }).error, 'session');
   assert.strictEqual(mk({ times: [] }).error, 'times');
   assert.strictEqual(mk({ times: ['midnight'] }).error, 'times');
+  assert.strictEqual(mk({ times: ['morning'] }).error, 'times');   // doors open at noon
   assert.strictEqual(mk({ name: '  ' }).error, 'name');
   assert.strictEqual(mk({ email: 'ada@example' }).error, 'email');
   assert.strictEqual(mk({ email: 'a<b>@example.com' }).error, 'email');
@@ -56,16 +68,16 @@ test('photo use is optional for paying clients', () => {
 });
 
 test('an invited creator needs no session and sees no price', () => {
-  const r = mk({ invited: true, code: 'frame17', session: '' }).row;
+  const r = mk({ invited: true, code: 'frame24', session: '' }).row;
   assert.strictEqual(r.budget, undefined);
   assert.match(r.service, /invited creator/i);
-  assert.match(r.message, /INVITED CREATOR, code FRAME17/);
+  assert.match(r.message, /INVITED CREATOR, code FRAME24/);
   assert.doesNotMatch(r.message + r.service, /\$/);
 });
 
 test('creators get a photo notice, not a box: the row says they were told, never that they ticked', () => {
   for (const photo_ok of [false, true]) {
-    const m = mk({ invited: true, code: 'FRAME17', photo_ok }).row.message;
+    const m = mk({ invited: true, code: 'FRAME24', photo_ok }).row.message;
     assert.match(m, /^Photo use: WILL BE USED, the page says so before they join \(no box to tick\)$/m);
     assert.doesNotMatch(m, /Photo use: (YES|NO)/);
   }
@@ -74,11 +86,11 @@ test('creators get a photo notice, not a box: the row says they were told, never
 test('the invite path needs a code, and an unknown code is flagged for Jerome instead of trusted', () => {
   assert.strictEqual(mk({ invited: true, code: '', photo_ok: true }).error, 'code');
   assert.match(mk({ invited: true, code: 'guess', photo_ok: true }).row.message, /CODE NOT RECOGNISED/);
-  assert.doesNotMatch(mk({ invited: true, code: ' frame17 ', photo_ok: true }).row.message, /NOT RECOGNISED/);
+  for (const code of [' frame24 ', ' frame17 ']) assert.doesNotMatch(mk({ invited: true, code, photo_ok: true }).row.message, /NOT RECOGNISED/, code);   // 17 was the first date
 });
 
 test('a leftover code on the paid path does not make someone invited', () => {
-  assert.match(mk({ code: 'FRAME17' }).row.message, /PAID SESSION/);
+  assert.match(mk({ code: 'FRAME24' }).row.message, /PAID SESSION/);
 });
 
 test('instagram: link, @ or bare handle all become @handle', () => {
@@ -125,6 +137,7 @@ test('only a waiting shoot sign-up counts as an earlier sign-up, not a message l
   const st = (q) => ({ getItem: () => JSON.stringify(q) });
   assert.strictEqual(S.waiting(st([{ service: mk().row.service }])), true);
   assert.strictEqual(S.waiting(st([{ service: mk({ who: 'guardian' }).row.service }])), true);
+  assert.strictEqual(S.waiting(st([{ service: 'Jan 17 shoot: Stills. Just stills.' }])), true, 'saved before the date moved');
   assert.strictEqual(S.waiting(st([{ service: 'Web design' }, {}])), false);
   assert.strictEqual(S.waiting({ getItem: () => { throw new Error('blocked'); } }), false);
 });
