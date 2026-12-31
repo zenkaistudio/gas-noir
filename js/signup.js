@@ -258,6 +258,7 @@
     create: create, buildPayload: buildPayload, classify: classify, uuid: uuid,
     isPlaceholder: isPlaceholder, isConfigured: isConfigured, consentText: consentText, CONSENT: CONSENT, done: done,
     CONFIG: CONFIG, QUEUE_KEY: QUEUE_KEY, MAX_QUEUE: MAX_QUEUE, MAX_ATTEMPTS: MAX_ATTEMPTS, MIN_ELAPSED_MS: MIN_ELAPSED_MS,
+    loadTurnstile: loadTurnstile,
     tokenGetter: tokenGetter   // the event form (js/events-submit.js), /list/ and /rsvp/ (js/list-page.js) need the same check that they're a person
   };
   root.GNDSignup = api;

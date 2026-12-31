@@ -458,3 +458,46 @@ Deno.test('F33: a friend who was only a phone number signs up with their email: 
     assert(!tags.includes('email-unconfirmed'));
   }
 });
+
+Deno.test('F33: Jerome\'s yes never joins two people because somebody typed the wrong address', async () => {
+  await using s = await open();
+  await join(s);                                                              // Ada is on the calendar's list
+  s.wait(10 * DAY);
+  await s.rpc('net_upsert_contact', { c: { full_name: 'Ama', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
+  await typed(s, { full_name: 'Ama', phone: '416 555 0123', consent_sms: true });   // Ama's number with Ada's address
+  await signUp(s, 'list-page', { first_name: 'Ama' });                        // Ada doesn't press this one
+  assertEquals((await s.sql('select net_approve_signup(id) as now from net_signups'))[0].now, 'needs_review');
+  assertEquals([await s.sql('select phone, email from net_contacts order by email'), await reach(s, 'inner-circle')],
+    [[{ phone: null, email: ADA }, { phone: '+14165550123', email: null }], false]);
+});
+
+Deno.test('F33: a friend who first joined /list/ with only their email, then RSVPs with the phone Jerome has: his yes makes them one', async () => {
+  await using s = await open();
+  await s.rpc('net_upsert_contact', { c: { full_name: 'Ada from church', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
+  await typed(s);
+  await signUp(s, 'list-page', { first_name: 'Ada' });
+  await press(s);
+  await added(s);
+  s.wait(3 * DAY);
+  await typed(s, { kind: 'rsvp', event_code: 'birthday-2027', phone: '416 555 0123', consent_sms: true, join_email: true });
+  await signUp(s, 'rsvp-page', { first_name: 'Ada' });
+  await press(s);
+  await added(s);
+  const yes = `select net_approve_signup(id) as now from net_signups where kind = 'rsvp'`;
+  assertEquals((await s.sql(yes))[0].now, 'promoted');
+  assertEquals(await s.sql('select full_name, phone, email from net_contacts'), [{ full_name: 'Ada from church', phone: '+14165550123', email: ADA }]);
+  assertEquals([(await s.sql('select id from net_rsvps')).length, await reach(s, 'rsvp-birthday-2027-email'), await reach(s, 'all')], [1, true, true]);
+});
+
+Deno.test('F33: when the day is full, the button from /list/ comes tomorrow, also with a newsletter one already waiting', async () => {
+  await using s = await open();
+  for (let i = 0; i < 3; i++) { await signUp(s, 'free-guide'); s.wait(20); }
+  assertEquals((await signUp(s, 'blog-newsletter')).body, { ok: true, confirm: 'tomorrow' });
+  await typed(s);
+  assertEquals((await signUp(s, 'list-page', { first_name: 'Ada' })).body, { ok: true, confirm: 'tomorrow' });
+  s.wait(DAY + 60);
+  await retry(s);
+  for (const mail of s.brevo.emails.slice(3)) await press(s, /#t=([0-9a-f-]{36})/.exec(mail.htmlContent)![1]);
+  await added(s);
+  assertEquals([(await contact(s)).tags.includes('gasnoir-list-email'), await reach(s, 'all')], [true, true]);
+});

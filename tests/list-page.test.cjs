@@ -78,7 +78,7 @@ test('what the server or the device said, in one word', async () => {
   const said = async (r) => (await go('list', list, senders({ ok: true }, r))).confirm;
   assert.equal(await said({ ok: true, confirm: 'tomorrow' }), 'tomorrow');
   assert.equal(await said({ ok: true }), '');                                  // Jerome's switch is off: no email
-  assert.equal(await said({ ok: false, queued: true, offerMailto: true }), 'queued');
+  assert.equal(await said({ ok: false, queued: true, offerMailto: true }), 'failed');   // it's tried again on the next visit, but only in the background
   assert.equal(await said({ ok: false, queued: false, offerMailto: true }), 'failed');
   assert.equal(await said({ ok: false, rejected: true }), 'failed');
 });
@@ -88,12 +88,19 @@ test('the page never says "we\'ll email you" as if it were settled while a butto
   assert.equal(sent.title, 'One more step');
   assert.match(sent.text, /^Check your email and press the button in it\. After that, we'll email you when something's on\./);
   assert.match(words('list', list, 'tomorrow').text, /comes tomorrow\. Press the button in it/);
-  for (const c of ['waiting', 'queued', 'failed']) {
+  for (const c of ['waiting', 'failed']) {
     assert.equal(words('list', list, c).title, 'You\'re saved');
     assert.doesNotMatch(words('list', list, c).text, /we'll email you when/i, c);
   }
-  for (const c of ['queued', 'failed']) assert.match(words('list', list, c).text, /hello@gasnoir\.digital/);
-  assert.match(words('list', { ...list, consent_sms: true }, 'sent').text, /text you too once our texts start.*reply STOP/);
+  assert.match(words('list', list, 'failed').text, /Sign up again later, or write to hello@gasnoir\.digital/);      // signing up again shows Cloudflare's box, opening the page doesn't
+  assert.match(words('rsvp', { ...rsvp, join_email: true }, 'failed').text, /RSVP again later, or write to hello@gasnoir\.digital/);
+  assert.match(words('list', { ...list, consent_sms: true }, 'sent').text, /spam folder\..*hello@.*text you too once our texts start.*reply STOP/);   // the email first, then the texts
+});
+
+test('someone who left before and gets no email is told to write to us, as on the other forms', () => {
+  for (const [kind, f] of [['list', list], ['rsvp', { ...rsvp, join_email: true }]]) {
+    assert.match(words(kind, f, 'sent').text, /Unsubscribed before and nothing arrived\? Write to hello@gasnoir\.digital\./, kind);
+  }
 });
 
 test('with no confirm email, the page says what it says today', () => {
@@ -103,7 +110,7 @@ test('with no confirm email, the page says what it says today', () => {
 
 test('an RSVP is settled either way: the button is only about future events', () => {
   const f = { ...rsvp, join_email: true }, settled = words('rsvp', rsvp, '');
-  for (const c of ['sent', 'tomorrow', 'waiting', 'queued', 'failed']) {
+  for (const c of ['sent', 'tomorrow', 'waiting', 'failed']) {
     const w = words('rsvp', f, c);
     assert.equal(w.title, settled.title);
     assert.ok(w.text.startsWith(settled.text + ' ') && /future events/.test(w.text), c);
@@ -113,6 +120,8 @@ test('an RSVP is settled either way: the button is only about future events', ()
 test('the privacy page says the same: a button first, then the list and the monthly email', () => {
   const part = read('privacy-policy.html').split('id="the-list"')[1].split('<h2')[0];
   assert.match(part, /first send you one email with a button[^]*once that button is pressed[^]*events email once a month/);
+  assert.doesNotMatch(part, /only to tell you about Gas Noir events/);                       // that email has other people's events too
+  assert.doesNotMatch(read('list/index.html'), /one email when something/i);
 });
 
 test('both pages: the wording we record is the one they ticked, and everything the script needs is there', () => {

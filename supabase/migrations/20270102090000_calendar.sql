@@ -436,6 +436,7 @@ create or replace function public.guide_failed(r public.cap_signups, p_now times
 -- Takes one email for sending, or gives nothing. Replaces the version in cap_signups: same limits (3 a day per person, 250 a day
 -- in total, Brevo's free plan stops at 300), new waits from mail_due_at. Over the person's limit, a guide row closes as before.
 -- A confirm row waits for tomorrow, one per person, or they'd get one for every press. If they confirm with another one meanwhile, it closes.
+-- One that names our events doesn't make way for one that doesn't: pressing that wouldn't put them on the whole list.
 drop function if exists public.guide_claim(uuid);
 create or replace function public.guide_claim(p_id uuid, p_now timestamptz default now()) returns setof public.cap_signups
 language plpgsql set search_path = '' as $$
@@ -463,6 +464,7 @@ begin
       update public.cap_signups set guide_status = 'none' where id = p_id
         and (source = 'free-guide' or exists (select 1 from public.cap_signups c
              where c.site = r.site and c.id <> r.id and c.source <> 'free-guide' and c.guide_status = 'pending' and c.unsubscribed_at is null
+               and (public.cal_names_invites(c.consent_version) or not public.cal_names_invites(r.consent_version))
                and public.guide_person(c.email) = public.guide_person(r.email)));
       return;
     end if;

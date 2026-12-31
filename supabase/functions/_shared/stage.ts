@@ -106,6 +106,10 @@ async function rest(db: PGlite, url: URL, method: string, init: RequestInit, now
         : `update public.${table} set (${cols}) = (${from})${where(q)}`;
       if (prefer.includes('minimal')) {                            // nothing is read back, so a key that may only write can use it
         await tx.query(change, [JSON.stringify(body)]);
+        if (!ours) {                                               // and the live table says now() here too
+          await tx.exec('reset role');
+          await tx.query(`update public.${table} set created_at = $1 where client_id = $2`, [now, body.client_id]);
+        }
         return new Response(null, { status: 201 });
       }
       return Response.json(await rows(`with r as (${change} returning *) select coalesce(json_agg(r), '[]') v from r`, body));

@@ -25,8 +25,9 @@
     });
   }
 
-  /* 'sent', 'tomorrow', '' (no confirm email: Jerome's switch is off), 'queued' (on this device, goes out on the next visit) or 'failed' */
-  function inOneWord(r) { return r.ok ? r.confirm || '' : r.queued ? 'queued' : 'failed'; }
+  /* 'sent', 'tomorrow', '' (no confirm email: Jerome's switch is off) or 'failed'. A failed one may still go out on their next visit,
+     but only if Cloudflare asks nothing then, so nobody is told to count on that. */
+  function inOneWord(r) { return r.ok ? r.confirm || '' : 'failed'; }
 
   /* Saves the sign-up and asks for the confirm email at the same time. Only the first one decides if they're in.
      Resolves what GNList says, and when it saved: confirm, plus later (a promise) if confirm is still 'waiting'. */
@@ -58,24 +59,22 @@
 
   /* What the page says once the sign-up is saved. An RSVP is settled whatever happens to the button: that's only about future events. */
   function words(kind, f, confirm) {
-    var write = ' or write to hello@gasnoir.digital.';
+    var write = ' again later, or write to hello@gasnoir.digital.', left = ' Unsubscribed before and nothing arrived? Write to hello@gasnoir.digital.';
     if (kind === 'rsvp') {
       return { title: 'You\'re in', text: doneText(kind, f.consent_sms, f.consent_email) + ({
-        sent: ' One more step for future events: check your email and press the button in it.',
+        sent: ' One more step for future events: check your email and press the button in it.' + left,
         tomorrow: ' For future events, one more email comes tomorrow. Press the button in it.',
         waiting: ' If an email from us asks you to press a button, press it, and you\'ll hear about future events too.',
-        queued: ' The email that signs you up for future events didn\'t go out. Open this page again later and we\'ll try again,' + write,
-        failed: ' The email that signs you up for future events didn\'t go out. RSVP again later,' + write
+        failed: ' The email that signs you up for future events didn\'t go out. RSVP' + write
       }[confirm] || '') };
     }
     var texts = f.consent_sms ? ' We\'ll text you too once our texts start. To stop texts, reply STOP any time. If you ever replied STOP to us, reply START to that text to get them again.' : '';
-    var after = ' After that, we\'ll email you when something\'s on.' + texts;
+    var after = ' After that, we\'ll email you when something\'s on.';
     return {
-      sent: { title: 'One more step', text: 'Check your email and press the button in it.' + after + ' Nothing there? Look in your spam folder.' },
-      tomorrow: { title: 'One more step', text: 'We\'ve already sent a few emails today, so yours comes tomorrow. Press the button in it.' + after },
+      sent: { title: 'One more step', text: 'Check your email and press the button in it.' + after + ' Nothing there? Look in your spam folder.' + left + texts },
+      tomorrow: { title: 'One more step', text: 'We\'ve already sent a few emails today, so yours comes tomorrow. Press the button in it.' + after + texts },
       waiting: { title: 'You\'re saved', text: 'If an email from us asks you to press a button, press it. That tells us the address is yours.' + texts },
-      queued: { title: 'You\'re saved', text: 'But the email that checks your address didn\'t go out. Open this page again later and we\'ll try again,' + write + texts },
-      failed: { title: 'You\'re saved', text: 'But the email that checks your address didn\'t go out. Sign up again later,' + write + texts }
+      failed: { title: 'You\'re saved', text: 'But the email that checks your address didn\'t go out. Sign up' + write + texts }
     }[confirm] || { title: 'You\'re on the list', text: doneText(kind, f.consent_sms, f.consent_email) };
   }
 
@@ -102,12 +101,21 @@
   btn.disabled = false;                                              // the form only works once this script is running
 
   // ---------- the confirm email ----------
+  var QUESTION = 'One quick check that you\'re a person, just above.', before = [];
   var asking = false, S = window.GNDSignup, slot = document.getElementById('gn-person'), conf = null;   // asking: Cloudflare is showing its "are you a person" box
-  if (S && slot && S.isConfigured()) conf = S.create({ endpoint: S.CONFIG.endpoint, getToken: S.tokenGetter(slot, function (on) {
-    if (on) { statusEl.className = 'status'; statusEl.textContent = 'One quick check that you\'re a person, just above.'; }
-    else if (asking) statusEl.textContent = '';
-    asking = on;
-  }) });
+  if (S && slot && S.isConfigured()) {
+    conf = S.create({ endpoint: S.CONFIG.endpoint, getToken: S.tokenGetter(slot, function (on) {
+      if (on === asking) return;
+      asking = on;
+      form.classList[on ? 'add' : 'remove']('asking');
+      if (on) {
+        before = [statusEl.className, statusEl.textContent];
+        statusEl.className = 'status'; statusEl.textContent = QUESTION;
+        slot.scrollIntoView({ block: 'nearest' });
+      } else if (statusEl.textContent === QUESTION) { statusEl.className = before[0]; statusEl.textContent = before[1]; }
+    }) });
+    form.addEventListener('input', S.loadTurnstile, { once: true });   // ready by the time they tap
+  }
   function resendConfirm() { if (conf && conf.queued()) conf.flush(); }   // in the background: it never shows that box
 
   // ---------- resend anything that couldn't go out ----------
@@ -120,7 +128,8 @@
       if (sent && statusEl.getAttribute('data-queued') === '1') {
         statusEl.removeAttribute('data-queued');
         statusEl.className = 'status ok';
-        statusEl.textContent = 'Sent. ' + (asksForConfirm ? 'If an email from us asks you to press a button, press it.' : 'You\'re in.');
+        statusEl.textContent = 'Sent. You\'re ' + (asksForConfirm && kind === 'list' ? 'saved.' : 'in.')
+          + (asksForConfirm ? ' If an email from us asks you to press a button, press it.' : '');
       }
       if (sent) resendConfirm();
       if (cap.queued() && tries < waits.length) { clearTimeout(timer); timer = setTimeout(retry, waits[tries++]); }
@@ -185,8 +194,9 @@
     btn.disabled = true; btn.textContent = 'Saving…';
     asksForConfirm = !!conf && joinsByEmail(kind, fields);
     function say(confirm) {
-      var w = words(kind, fields, confirm);
-      el('gn-done-title').textContent = w.title; el('gn-done-text').textContent = w.text;
+      var w = words(kind, fields, confirm), title = el('gn-done-title');
+      if (title) title.textContent = w.title;                        // a page they opened before this script came has no id there
+      el('gn-done-text').textContent = w.text;
     }
     signUp({ kind: kind, fields: fields, meta: meta, id: clientId, shownAt: shownAt, cap: cap, conf: conf, asking: function () { return asking; }, ms: 8000 }).then(function (r) {
       btn.disabled = false; btn.textContent = btn.getAttribute('data-label');
@@ -194,7 +204,8 @@
         clientId = window.GNList.uuid();
         say(r.confirm);
         if (r.later) r.later.then(say);
-        form.hidden = true; done.hidden = false; done.focus(); return;
+        if (conf) form.classList.add('saved'); else form.hidden = true;   // Cloudflare may still ask: its box is in the form, and stays (list.css)
+        done.hidden = false; done.focus(); return;
       }
       if (r.error) { showError(r.error); return; }
       if (r.queued) {
