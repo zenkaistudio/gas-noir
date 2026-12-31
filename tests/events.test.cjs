@@ -215,6 +215,9 @@ test('review page: the monthly email says what happens next, and why it waits in
   assert.match(say({ first: true }), /needs your Send.*opens the calendar Thursday, February 25 at 10 AM/);
   assert.match(say({}, after), /goes out within 15 minutes/);                                              // the switch was off at 10, or a run was missed
   assert.match(say({ first: true }, after), /opens the calendar within 15 minutes/);
+  const open = { first: true, numbers: { state: { email_on: true, is_open: true } } };                     // opened by hand before the first email
+  assert.equal(say(open), 'The first one ever needs your Send. Press it and it goes out Thursday, February 25 at 10 AM.');
+  assert.equal(say(open, after), 'The first one ever needs your Send. Press it and it goes out within 15 minutes.');
   assert.match(say({ events: Array(7).fill({}) }), /7 events.*waits for your Send/);
   assert.match(say({ events: [] }), /one approved event/);
   assert.match(say({ numbers: { state: { email_on: false } } }), /switch is off/);

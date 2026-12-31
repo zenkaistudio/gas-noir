@@ -63,7 +63,7 @@ function ifNothing(i: Row, now: number): string {
   if (!i.numbers.state.email_on) return "nothing goes out. The monthly email's switch is off, so Send won't work yet either.";
   if (!n) return `nothing goes out. There isn't one approved event for ${monthName(i.month)} yet.`;
   if (left <= 0) return 'nothing goes out. This preview came too late, so the email waits for your Send. Press it and it goes within 15 minutes.';
-  if (i.first) return `nothing goes out. The first one ever needs your Send. Press it and the calendar opens ${day}, and then the email goes.`;
+  if (i.first) return `nothing goes out. The first one ever needs your Send. Press it and ${i.numbers.state.is_open ? `it goes out ${day}.` : `the calendar opens ${day}, and then the email goes.`}`;
   if (left < DAY) return 'nothing goes out. This preview came less than a day before the email, so it waits for your Send.';
   if (n < 8) return `nothing goes out. ${n} event${n === 1 ? ' is' : 's are'} approved, and with fewer than 8 it waits for your Send. Get to 8 by Thursday and it goes by itself.`;
   return `it goes out ${day}${most(i) > FREE ? " only if Brevo's paid plan is on" : ''}. Don't want it to? Press Stop.`;

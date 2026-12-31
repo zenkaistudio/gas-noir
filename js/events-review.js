@@ -52,7 +52,7 @@
     }
     if (i.status === 'previewed') {
       if (!n) return WHY.no_events;
-      if (i.first) return `The first one ever needs your Send. That press also opens the calendar ${when}.`;
+      if (i.first) return 'The first one ever needs your Send. ' + (i.numbers.state.is_open ? `Press it and it goes out ${when}.` : `That press also opens the calendar ${when}.`);
       if (n < 8) return `${n} event${n === 1 ? ' is' : 's are'} approved, and with fewer than 8 it waits for your Send.`;
       return `It goes out ${when}, as long as the preview reached you a day before that. Don\u2019t want it to? Press Stop.` + paid;
     }

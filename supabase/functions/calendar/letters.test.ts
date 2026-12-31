@@ -81,6 +81,7 @@ Deno.test('U6: the preview has the plan for Thursday, the review link, every eve
 Deno.test('U6: the preview says plainly what happens on Thursday if he does nothing', () => {
   assertEquals(ifNothing(), "it goes out Thursday, February 25 at 10 AM. Don't want it to? Press Stop.");
   assertEquals(ifNothing({ first: true }), 'nothing goes out. The first one ever needs your Send. Press it and the calendar opens Thursday, February 25 at 10 AM, and then the email goes.');
+  assertEquals(ifNothing({ first: true, numbers: { ...NUMBERS, state: { ...NUMBERS.state, is_open: true } } }), 'nothing goes out. The first one ever needs your Send. Press it and it goes out Thursday, February 25 at 10 AM.');
   assertEquals(ifNothing({ events: issue().events.slice(0, 7) }), 'nothing goes out. 7 events are approved, and with fewer than 8 it waits for your Send. Get to 8 by Thursday and it goes by itself.');
   assertEquals(ifNothing({ events: [], first: true }), "nothing goes out. There isn't one approved event for March yet.");
   assertEquals(ifNothing({}, TUESDAY + 25 * 3_600_000), 'nothing goes out. This preview came less than a day before the email, so it waits for your Send.');
