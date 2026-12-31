@@ -11,7 +11,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
    save(n): the status the sign-up gets on try n. */
 function open(kind = 'list', { person = () => ({}), scriptMs = 300, save = () => 201, html = read(kind + '/index.html'), scripts = ['list-capture', 'signup', 'list-page'] } = {}) {
   let now = Date.parse('2027-01-12T15:00:00Z'), ids = 0;
-  const timers = new Map(), byId = {}, heard = {}, store = {}, page = { online: true, sent: [], boxes: [], scriptTags: 0 };
+  const timers = new Map(), byId = {}, heard = {}, store = {}, page = { online: true, hanging: false, sent: [], boxes: [], scriptTags: 0 };
   const listen = (to) => (type, f) => (to[type] = to[type] || []).push(f);
   const element = (more) => {
     const attrs = {}, names = new Set(), on = {};
@@ -53,7 +53,7 @@ function open(kind = 'list', { person = () => ({}), scriptMs = 300, save = () =>
     crypto: { randomUUID: () => require('node:crypto').randomUUID() }, setTimeout: setTimer, clearTimeout: (i) => timers.delete(i), setInterval() {}, addEventListener: listen(heard),
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
     Date: class extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } },
-    fetch: (url, init) => new Promise((yes, no) => setTimer(() => {
+    fetch: (url, init) => new Promise((yes, no) => page.hanging || setTimer(() => {     // hanging: no answer, ever
       if (!page.online) return no(new TypeError('offline'));
       const to = url.includes('/capture') ? 'confirm' : 'save';
       page.sent.push(to);
@@ -190,6 +190,28 @@ test('back online after a while, and nobody has to answer anything: the email go
     await p.after(90);
     assert.ok(p.sent.includes('confirm'), kind);
     assert.match(p.says('status'), /^Sent\. .*If an email from us asks you to press a button, press it\.$/, kind);
+  }
+});
+
+test('a tap that hangs while a second try gets through: they see that they\'re in, not that there\'s no connection', async () => {
+  for (const kind of ['list', 'rsvp']) for (const status of [201, 400]) {
+    const p = open(kind, { save: () => status });
+    p.fill();
+    await p.after(3);
+    p.hanging = true;
+    p.tap();
+    await p.after(5);
+    p.hanging = false;
+    p.back();                                                                  // the first request is still waiting for its answer
+    await p.after(60);
+    assert.equal(p.sent.filter((x) => x === 'save').length, 1, kind);
+    if (status === 201) {
+      assert.deepEqual([p.done.hidden, p.says('status')], [false, ''], kind);
+      assert.match(p.says('done-title') + p.says('done-text'), /One more step/, kind);
+    } else {                                                                   // refused for good: never "you're in"
+      assert.equal(p.done.hidden, true, kind);
+      assert.doesNotMatch(p.says('status'), /Sent|in\./, kind);
+    }
   }
 });
 

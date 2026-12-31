@@ -80,7 +80,7 @@
     if (!storage) { try { storage = root.localStorage; } catch (e) { storage = null; } }
     var ua = cfg.ua !== undefined ? cfg.ua : (root.navigator && root.navigator.userAgent) || '';
     var timeoutMs = cfg.timeoutMs || 12000;
-    var ready = !!(url && key && doFetch);
+    var ready = !!(url && key && doFetch), landed = {};               // landed: sign-ups that a resend got through
 
     function read() { try { var q = JSON.parse(storage.getItem(QUEUE_KEY) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
     function write(q) { try { q.length ? storage.setItem(QUEUE_KEY, JSON.stringify(q)) : storage.removeItem(QUEUE_KEY); } catch (e) {} }
@@ -138,7 +138,7 @@
       if (ua) row.ua = String(ua).slice(0, 200);
       var banked = bank(row);
       return send(row).then(function (result) {
-        if (result === 'saved') { unbank(row.client_id); return { ok: true }; }
+        if (result === 'saved' || landed[row.client_id]) { unbank(row.client_id); return { ok: true }; }   // this try gave up, but a resend was faster
         if (result === 'rejected') { unbank(row.client_id); return { ok: false, queued: false }; }
         return banked ? { ok: false, queued: true } : { ok: false, queued: false, error: 'offline' };
       });
@@ -150,7 +150,7 @@
       var sent = 0;
       return read().reduce(function (chain, row) {
         return chain.then(function () {
-          return send(row).then(function (result) { if (result !== 'retry') unbank(row.client_id); if (result === 'saved') sent++; });
+          return send(row).then(function (result) { if (result !== 'retry') unbank(row.client_id); if (result === 'saved') { sent++; landed[row.client_id] = true; } });
         });
       }, Promise.resolve()).then(function () { return sent; });
     }
