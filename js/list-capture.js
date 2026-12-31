@@ -155,7 +155,10 @@
       }, Promise.resolve()).then(function () { return sent; });
     }
 
-    return { ready: ready, submit: submit, flush: flush, queued: function () { return read().length; } };
+    return {
+      ready: ready, submit: submit, flush: flush, queued: function () { return read().length; },
+      has: function (id) { return read().some(function (r) { return r.client_id === id; }); }      // is that sign-up still on this device?
+    };
   }
 
   var api = { create: create, buildRow: buildRow, uuid: uuid, GROUPS: GROUPS };

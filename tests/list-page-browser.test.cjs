@@ -161,6 +161,8 @@ test('back online, but nobody could ask for the button in time: the page says so
     p.online = false;
     await p.after(3);
     p.tap();
+    await p.after(0.1);
+    p.type();                                                                  // they change something while it's still saving
     await p.after(away);
     p.back();
     await p.after(90);
@@ -173,6 +175,44 @@ test('back online, but nobody could ask for the button in time: the page says so
     await p.after(20);
     assert.deepEqual([p.sent.filter((x) => x === 'confirm').length, p.done.hidden], [1, false], kind);
     assert.match(p.says('done-title') + p.says('done-text'), /One more step/, kind);
+  }
+});
+
+test('back online after a while, and nobody has to answer anything: the email goes out, so the page doesn\'t say it didn\'t', async () => {
+  for (const kind of ['list', 'rsvp']) {
+    const p = open(kind);
+    p.fill();
+    p.online = false;
+    await p.after(3);
+    p.tap();
+    await p.after(30);
+    p.back();
+    await p.after(90);
+    assert.ok(p.sent.includes('confirm'), kind);
+    assert.match(p.says('status'), /^Sent\. .*If an email from us asks you to press a button, press it\.$/, kind);
+  }
+});
+
+test('two sign-ups waiting on one phone: "Sent" only once the last one is saved too', async () => {
+  for (const kind of ['list', 'rsvp']) {
+    const p = open(kind, { save: (n) => { if (n === 1) p.online = false; return 201; } });   // the first gets through, then the signal drops
+    p.fill();
+    p.online = false;
+    await p.after(3);
+    p.tap();
+    await p.after(1);
+    p.fill({ email: 'ada.osei@example.test' });                                // the same person with another address, or a friend
+    p.type();
+    p.tap();
+    await p.after(25);
+    p.back();
+    await p.after(20);
+    assert.equal(p.sent.filter((x) => x === 'save').length, 1, kind);
+    assert.match(p.says('status'), /^No connection right now\. Your details are saved on this device/, kind);
+    p.back();
+    await p.after(20);
+    assert.equal(p.sent.filter((x) => x === 'save').length, 2, kind);
+    assert.match(p.says('status'), /^Sent\. .*If an email from us asks you to press a button, press it\.$/, kind);
   }
 });
 

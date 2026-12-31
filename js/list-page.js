@@ -119,14 +119,14 @@
   function resendConfirm() { return conf && conf.queued() ? conf.flush() : null; }   // in the background: it never shows that box
 
   // ---------- resend anything that couldn't go out ----------
-  var waits = [5000, 15000, 45000, 120000], tries = 0, timer = null, flushing = false, asksForConfirm = false, waiting = {};   // waiting: the sign-up on this device
+  var waits = [5000, 15000, 45000, 120000], tries = 0, timer = null, flushing = false, asksForConfirm = false, waiting = {};   // waiting: the last sign-up that couldn't go out
   function retry() {
     if (flushing || !cap.queued()) return;
     flushing = true;
     cap.flush().then(function (sent) {
       var start = '', line = '', w = waiting;
       flushing = false;
-      if (sent && statusEl.getAttribute('data-queued') === '1') {
+      if (sent && !cap.has(w.id) && statusEl.getAttribute('data-queued') === '1') {   // an older one going out says nothing about this one
         statusEl.removeAttribute('data-queued');
         statusEl.className = 'status ok';
         start = 'Sent. You\'re ' + (asksForConfirm && kind === 'list' ? 'saved.' : 'in.');
@@ -195,6 +195,7 @@
     };
     // Texts aren't live yet: an RSVP must also tick email, or the details never reach them. Set to true when Twilio is approved.
     if (!TEXTS_LIVE && kind === 'rsvp' && fields.consent_sms && !fields.consent_email) { showError('textsoff'); return; }
+    var id = clientId;                                               // they can still change the form while it's saving
     btn.disabled = true; btn.textContent = 'Saving…';
     asksForConfirm = !!conf && joinsByEmail(kind, fields);
     function say(confirm) {
@@ -202,7 +203,7 @@
       if (title) title.textContent = w.title;                        // a page they opened before this script came has no id there
       el('gn-done-text').textContent = w.text;
     }
-    signUp({ kind: kind, fields: fields, meta: meta, id: clientId, shownAt: shownAt, cap: cap, conf: conf, asking: function () { return asking; }, ms: 8000 }).then(function (r) {
+    signUp({ kind: kind, fields: fields, meta: meta, id: id, shownAt: shownAt, cap: cap, conf: conf, asking: function () { return asking; }, ms: 8000 }).then(function (r) {
       btn.disabled = false; btn.textContent = btn.getAttribute('data-label');
       if (r.ok) {
         clientId = window.GNList.uuid();
@@ -213,7 +214,7 @@
       }
       if (r.error) { showError(r.error); return; }
       if (r.queued) {
-        waiting = { id: clientId, later: r.later };
+        waiting = { id: id, later: r.later };
         statusEl.className = 'status';
         statusEl.setAttribute('data-queued', '1');
         statusEl.textContent = 'No connection right now. Your details are saved on this device and will send as soon as you\'re back online.';
