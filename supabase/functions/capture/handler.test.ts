@@ -1,5 +1,5 @@
 // deno test supabase/functions/capture/handler.test.ts
-import { assertEquals } from 'jsr:@std/assert@1';
+import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { env as guideEnv, world } from '../_shared/fake.ts';
 import { database } from '../_shared/guide.ts';
 import { CONSENT, handle, SITE_CONFIG } from './handler.ts';
@@ -255,7 +255,9 @@ Deno.test('GNA: no guide and no GND alert, even if it asks for one', async () =>
 Deno.test('the guide email and the consent wording give the same mailing address', async () => {
   const read = (f: string) => Deno.readTextFile(new URL(f, import.meta.url));
   const [, address] = (await read('../_shared/guide.ts')).match(/MAILING_ADDRESS = '([^']+)'/)!;
-  assertEquals((await read('./handler.ts')).split('Gas Noir Digital, ' + address + ', ').length - 1, 3);
+  const ours = Object.entries(CONSENT).filter(([version]) => version.startsWith('gnd-'));
+  assertEquals(ours.filter(([, text]) => !text.includes('Gas Noir Digital, ' + address + ', ')), []);
+  assert(ours.length >= 5);
 });
 
 Deno.test('database key: ours first, then the one Supabase gives every function, then the old one', async () => {

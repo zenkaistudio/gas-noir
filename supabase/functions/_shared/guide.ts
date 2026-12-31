@@ -77,7 +77,7 @@ function letter(r: Row): { subject: string; html: string } {
   const [subject, hello, button, after] = guide
     ? ["Your guide: Where's the money?", "here's your guide. This link opens it on any device. It takes about ten minutes, and you'll need your phone and your last nine posts.",
       'Open your guide', `Want us to look at it with you? <a href="${SITE}/book?src=guide-email" style="color:#28282B">Book a free 30-minute call</a>.`]
-    : ['Confirm your email', 'one more step. Press the button, then press "Yes, send me events" on the page that opens.',
+    : ['Confirm your email', `${r.source === 'rsvp-page' ? 'you asked to hear about future events too' : 'one more step'}. Press the button, then press "Yes, send me events" on the page that opens.`,
       'Confirm your email', "Didn't sign up? Ignore this and we won't add you to the list."];
   return { subject, html: `<div style="font:17px/1.6 Montserrat,Arial,sans-serif;color:#28282B;max-width:560px">
 <p>Hi${name}, ${hello}</p>

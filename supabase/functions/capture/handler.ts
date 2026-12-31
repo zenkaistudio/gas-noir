@@ -18,7 +18,7 @@ export const SITE_CONFIG: Record<string, SiteCfg> = {
   'gasnoir.digital': {
     origins: ['https://gasnoir.digital', 'https://www.gasnoir.digital'],
     hostnames: ['gasnoir.digital', 'www.gasnoir.digital'],
-    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft', 'gnd-events-2027-01-v1-draft'],
+    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft', 'gnd-events-2027-01-v1-draft', 'gnd-join-2027-01-v1-draft', 'gnd-rsvp-2027-01-v1-draft'],
     secretEnv: 'TURNSTILE_SECRET',
   },
   'gasnoir.ca': {
@@ -48,6 +48,13 @@ export const CONSENT: Record<string, string> = {
   'gnd-events-2027-01-v1-draft':
     'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. ' +
     'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',
+  // The two boxes on /list/ and /rsvp/, word for word (tests/list-page.test.cjs checks). Those pages save the sign-up themselves, in net_signups.
+  'gnd-join-2027-01-v1-draft':
+    'Email me about Gas Noir events and news. Every email has an unsubscribe link. ' +
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',
+  'gnd-rsvp-2027-01-v1-draft':
+    'Email me about future Gas Noir events and news. Every email has an unsubscribe link. ' +
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',
   // GNA: word for word the visible consent line in "businesses/gas-noir-apparel/gas-noir-apparel website assets /"
   // index.html + about.html (#signup-consent-text). Fill {{GNA_MAILING_ADDRESS}} in both places together.
   'gna-list-2026-12-v1-draft':
@@ -55,9 +62,9 @@ export const CONSENT: Record<string, string> = {
 };
 
 // The middle word of a gasnoir.digital wording says which forms may use it. Anything not named here uses the list wording.
-const WORDING: Record<string, string> = { 'free-guide': 'guide', 'events-calendar': 'events', 'events-organizer': 'events' };
+const WORDING: Record<string, string> = { 'free-guide': 'guide', 'events-calendar': 'events', 'events-organizer': 'events', 'list-page': 'join', 'rsvp-page': 'rsvp' };
 // These never expect a reply, so once a confirm email is on its way Jerome doesn't need a lead row for them.
-const NO_LEAD = ['events-calendar', 'events-organizer', 'blog-newsletter'];
+const NO_LEAD = ['events-calendar', 'events-organizer', 'blog-newsletter', 'list-page', 'rsvp-page'];
 
 function json(status: number, body: unknown, origin: string | null): Response {
   const h: Record<string, string> = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin' };

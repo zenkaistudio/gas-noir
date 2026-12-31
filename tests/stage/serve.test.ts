@@ -36,3 +36,17 @@ Deno.test('the local site: the calendar is open with sample events, their flyers
   assertMatch(board, /events\/review\/#e=/);
   assert(board.includes('ticket: 2, view_creative: 1'), 'the counts');
 });
+
+Deno.test('the local site: a sign-up on /list/ shows on the stage, first without invites, then with them once the button was pressed', async () => {
+  await using site = await local();
+  const post = (path: string, body: unknown, headers = {}) => site.answer(new Request(HERE + path, { method: 'POST', headers, body: JSON.stringify(body) }));
+  const client_id = crypto.randomUUID(), email = 'ada@example.test';
+  assertEquals((await post('/rest/v1/net_signups', { client_id, kind: 'list', full_name: 'Ada <b>', email, consent_email: true, groups: [] }, { apikey: 'the-public-one', Prefer: 'return=minimal' })).status, 201);
+  assertEquals(await (await post('/functions/v1/capture', { site: 'gasnoir.digital', client_id, email, consent: true, consent_version: 'gnd-join-2027-01-v1-draft', source: 'list-page', page: '/list/', elapsed_ms: 5000, turnstile_token: 't' })).json(), { ok: true, confirm: 'sent' });
+  const board = async () => await (await get(site, '/stage')).text();
+  assertMatch(await board(), /Ada &#?\w+;b&#?\w+;, ada@example\.test: does not get emails to the whole list/);
+  const [, token] = /events\/confirm\/#t=([0-9a-f-]{36})/.exec(await board())!;
+  assertEquals((await (await post('/functions/v1/guide/open', { token })).json()).state, 'confirmed');
+  await site.answer(new Request(HERE + '/stage', { method: 'POST', body: new URLSearchParams({ tick: '1' }) }));
+  assertMatch(await board(), /ada@example\.test: gets emails to the whole list/);
+});

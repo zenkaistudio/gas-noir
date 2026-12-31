@@ -7,7 +7,8 @@ import { stage } from './stage.ts';
 type Stage = Awaited<ReturnType<typeof stage>>;
 const ADA = 'ada@example.test', GUIDE_LIST = 7, EVENTS_LIST = 8, SECRET = { 'x-guide-secret': 'test-secret' };
 const EVENTS = 'gnd-events-2027-01-v1-draft', LIST = 'gnd-list-2026-12-v1-draft', GUIDE = 'gnd-guide-2026-12-v1-draft';
-const FORMS: Record<string, string> = { 'events-calendar': EVENTS, 'events-organizer': EVENTS, 'free-guide': GUIDE, 'blog-newsletter': LIST, 'home-lets-build': LIST };
+const JOIN = 'gnd-join-2027-01-v1-draft', RSVP = 'gnd-rsvp-2027-01-v1-draft';
+const FORMS: Record<string, string> = { 'events-calendar': EVENTS, 'events-organizer': EVENTS, 'free-guide': GUIDE, 'blog-newsletter': LIST, 'home-lets-build': LIST, 'list-page': JOIN, 'rsvp-page': RSVP };
 
 async function open(confirmOn = true) {
   const s = await stage();
@@ -240,7 +241,7 @@ Deno.test('sign-up: the same sign-up sent twice sends one email and gets the sam
 
 Deno.test('sign-up: with a confirm email on its way, only the home page form still adds a lead row', async () => {
   await using s = await open();
-  for (const source of ['events-calendar', 'events-organizer', 'blog-newsletter']) await signUp(s, source, { email: source + '@example.test' });
+  for (const source of ['events-calendar', 'events-organizer', 'blog-newsletter', 'list-page', 'rsvp-page']) await signUp(s, source, { email: source + '@example.test' });
   assertEquals(await leads(s), []);
   assertEquals((await signUp(s, 'home-lets-build')).body, { ok: true, confirm: 'sent' });
   assertEquals(await leads(s), ['newsletter']);
@@ -248,7 +249,7 @@ Deno.test('sign-up: with a confirm email on its way, only the home page form sti
 
 Deno.test('sign-up: each form takes only its own wording', async () => {
   await using s = await open();
-  for (const [source, right] of Object.entries(FORMS)) for (const wording of [EVENTS, LIST, GUIDE]) {
+  for (const [source, right] of Object.entries(FORMS)) for (const wording of [EVENTS, LIST, GUIDE, JOIN, RSVP]) {
     const r = await signUp(s, source, { email: source + '@example.test', consent_version: wording });
     assertEquals([r.status, r.body.error], wording === right ? [200, undefined] : [400, 'consent_version'], source + ' ' + wording);
   }
@@ -406,5 +407,54 @@ Deno.test('sign-up: a name typed as template code reaches Brevo without its brac
     await signUp(s, source, { first_name: '{{contact}} {% if' });
     assert(!/[{}]/.test(s.brevo.emails.at(-1)!.htmlContent), source);
     assertMatch(s.brevo.emails.at(-1)!.htmlContent, /<p>Hi contact % if, /);
+  }
+});
+
+// ---- /list/ and /rsvp/: the page saves the sign-up itself, and asks `capture` for the confirm email with the same id
+const typed = (s: Stage, row = {}) => s.fetch('https://db.example/rest/v1/net_signups', { method: 'POST', headers: { apikey: 'the-public-one', Prefer: 'return=minimal' },
+  body: JSON.stringify({ client_id: crypto.randomUUID(), kind: 'list', full_name: 'Ada Osei', email: ADA, consent_email: true, groups: ['food'], ...row }) });
+const reach = async (s: Stage, ...audience: string[]) => (await s.sql(`select net_eligible(c, 'email', $2) as ok from net_contacts c where email = $1`, [ADA, audience]))[0]?.ok;
+const added = (s: Stage) => s.rpc('cal_contacts_add', { p_limit: 50 });
+
+Deno.test('F33: from /list/, the button in the email turns a typed address into one we may write to, with everything they picked kept', async () => {
+  await using s = await open();
+  const client_id = crypto.randomUUID();
+  assertEquals((await typed(s, { client_id })).status, 201);
+  assertEquals((await signUp(s, 'list-page', { client_id, first_name: 'Ada' })).body, { ok: true, confirm: 'sent' });
+  assertEquals([(await contact(s)).tags, await reach(s, 'all')], [['email-unconfirmed', 'food', 'twenty-pending'], false]);
+  assertEquals([s.brevo.emails.length, s.brevo.emails[0].subject], [1, 'Confirm your email']);
+  assertMatch(s.brevo.emails[0].htmlContent, /Hi Ada, one more step\. Press the button/);
+  assertEquals((await press(s)).body, { state: 'confirmed' });
+  assertEquals(await added(s), { added: 1, failed: 0 });
+  assertEquals(await s.sql('select full_name, tags from net_contacts'), [{ full_name: 'Ada Osei', tags: ['events-calendar', 'food', 'gasnoir-list-email', 'twenty-pending'] }]);
+  assertEquals([await reach(s, 'all'), await reach(s, 'food'), s.brevo.on(EVENTS_LIST), await leads(s)], [true, true, [ADA], []]);
+});
+
+Deno.test('F33: from /rsvp/, the email says what the button is for, and the event itself never waits for it', async () => {
+  await using s = await open();
+  await typed(s, { kind: 'rsvp', event_code: 'birthday-2027', join_email: true });
+  assertEquals((await signUp(s, 'rsvp-page', { first_name: 'Ada' })).body, { ok: true, confirm: 'sent' });
+  assertMatch(s.brevo.emails[0].htmlContent, /Hi Ada, you asked to hear about future events too\. Press the button/);
+  assertEquals([await reach(s, 'rsvp-birthday-2027-email'), await reach(s, 'all')], [true, false]);
+  await press(s);
+  await added(s);
+  assertEquals([await reach(s, 'rsvp-birthday-2027-email'), await reach(s, 'all')], [true, true]);
+});
+
+Deno.test('F33: a friend who was only a phone number signs up with their email: both the button and Jerome\'s yes work, in either order', async () => {
+  for (const buttonFirst of [true, false]) {
+    await using s = await open();
+    await s.rpc('net_upsert_contact', { c: { full_name: 'Ada from church', phone: '+14165550123', source: 'vcard', tags: ['inner-circle'] } });
+    await typed(s, { phone: '416 555 0123', consent_sms: true });
+    await signUp(s, 'list-page', { first_name: 'Ada' });
+    const [{ id, status }] = await s.sql('select id, status from net_signups');
+    assertEquals(status, 'needs_review');
+    const button = async () => { assertEquals((await press(s)).body, { state: 'confirmed' }); assertEquals(await added(s), { added: 1, failed: 0 }); };
+    const yes = async () => assertEquals((await s.sql('select net_approve_signup($1) as now', [id]))[0].now, 'promoted');
+    if (buttonFirst) { await button(); await yes(); } else { await yes(); await button(); }
+    assertEquals(await s.sql('select full_name, phone, email from net_contacts'), [{ full_name: 'Ada from church', phone: '+14165550123', email: ADA }], 'one person');
+    const { tags } = await contact(s);
+    for (const tag of ['inner-circle', 'gasnoir-list-email', 'gasnoir-list-sms', 'food', 'events-calendar']) assert(tags.includes(tag), tag);
+    assert(!tags.includes('email-unconfirmed'));
   }
 });

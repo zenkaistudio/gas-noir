@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Bebas+Neue&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/list.css" />
+  <link rel="stylesheet" href="/css/list.css?v=20270102" />
 </head>
 <body>
   <header class="top">
@@ -92,14 +92,15 @@
       </fieldset>
 
       <noscript><p class="status err">This form needs JavaScript. Turn it on, or email <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> to join.</p></noscript>
+      <div id="gn-person"></div>
       <button type="submit" class="btn" data-label="I'm coming" disabled>I'm coming</button>
       <p class="status" id="gn-status" role="status" aria-live="polite"></p>
       <p class="fine">Sent by Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4 · <a href="mailto:hello@gasnoir.digital">hello@gasnoir.digital</a> · <a href="/">gasnoir.digital</a>. You can withdraw consent any time: reply STOP to a text, or use the unsubscribe link in an email. We never sell your details. <a href="/privacy-policy.html#the-list">How we use them</a>.</p>
     </form>
 
     <section class="done" id="gn-done" tabindex="-1" hidden>
-      <h2>You're in</h2>
-      <p id="gn-done-text">We'll send you the details.</p>
+      <h2 id="gn-done-title">You're in</h2>
+      <p id="gn-done-text" role="status">We'll send you the details.</p>
       <p><a href="/rsvp/">See other events</a></p>
     </section>
   </main>
@@ -112,8 +113,9 @@
 
   <script src="/rsvp/events.js"></script>
   <script src="/rsvp/rsvp.js"></script>
-  <script src="/js/list-capture.js"></script>
-  <script src="/js/list-page.js"></script>
+  <script src="/js/list-capture.js?v=20270102"></script>
+  <script src="/js/signup.js?v=20270102"></script>
+  <script src="/js/list-page.js?v=20270102"></script>
   <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d44db1da30544220b129e61e1e04cfc8"}'></script>
 </body>
 </html>

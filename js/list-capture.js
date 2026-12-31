@@ -36,7 +36,8 @@
     if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
     return d.length === 10 && NANP.test(d) && d.charAt(1) !== '9';
   }
-  function emailLooksReal(v) { var e = str(v, 254); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && /^[!-~]+$/.test(e); }
+  // Same rule as isEmail in supabase/functions/_shared/guide.ts: an address it refuses would never get the confirm email.
+  function emailLooksReal(v) { var e = str(v, 254); return /^[!-~]{5,254}$/.test(e) && /^[^@<>",;]+@[^@<>",;]+\.[^@<>",;]+$/.test(e); }
 
   /* The row the database accepts, or { error } naming the first problem. */
   function buildRow(kind, f, meta) {

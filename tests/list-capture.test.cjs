@@ -131,7 +131,9 @@ test('browser checks match the database: NANP area/exchange rules, ASCII email, 
   for (const ok of ['(416) 555-0123', '1-647-555-0123', '+1 647 555 0123', '+44 20 7946 0958', '416 555 0100 ext 22']) {
     assert.equal(buildRow('list', { full_name: 'A', phone: ok, consent_sms: true }).error, undefined, ok);
   }
-  assert.equal(buildRow('list', { full_name: 'A', email: 'a@\u0435xample.com', consent_email: true }).error, 'email');
+  for (const bad of ['a@\u0435xample.com', 'a,b@example.com', '"a b"@example.com', '<a@example.com>', 'a;b@example.com', 'a@@example.com']) {
+    assert.equal(buildRow('list', { full_name: 'A', email: bad, consent_email: true }).error, 'email', bad);   // the function that sends the confirm email refuses these too
+  }
   assert.equal(buildRow('rsvp', { ...good, event_code: 'a'.repeat(29) }).error, 'event');
   const ev = { full_name: 'A', email: 'a@example.com', consent_email: true, event_code: 'birthday-2027' };
   const v = buildRow('rsvp', { ...ev, phone: '416 555 0123', join_sms: true });              // details by email, future events by text

@@ -492,9 +492,10 @@ end $$;
 -- ---------- confirming and unsubscribing ----------
 -- Both take the contact list's address lock first, so the two never cross.
 
--- Does this wording name invites? Only the calendar's own does. Older wording says "news" or "event updates": not until the lawyer answers.
+-- Does this wording name Gas Noir's events? The calendar's does, and so do the boxes on /list/ and /rsvp/.
+-- Older wording says "news" or "event updates": not until the lawyer answers.
 create or replace function public.cal_names_invites(p_version text) returns boolean language sql immutable set search_path = '' as $$
-  select p_version is not distinct from 'gnd-events-2027-01-v1-draft' $$;
+  select coalesce(p_version in ('gnd-events-2027-01-v1-draft', 'gnd-join-2027-01-v1-draft', 'gnd-rsvp-2027-01-v1-draft'), false) $$;
 
 -- They pressed the button. It counts only for a sign-up made after they last left, on either side. An old link changes nothing.
 -- Neither does any link of somebody who marked us as spam, or whose address bounced: we can't send to them, and the page says so.

@@ -92,18 +92,23 @@ async function rest(db: PGlite, url: URL, method: string, init: RequestInit, now
     return await db.transaction(async (tx) => {
       const rows = async (sql: string, given?: Row) => (await tx.query<Row>(sql, given ? [JSON.stringify(given)] : [])).rows[0].v;
       if (table === 'rpc') return await rpc(tx, fn, body, now, headers.get('apikey')!);
-      await tx.exec(`set local role ${headers.get('apikey') === 'test-db-key' ? 'service_role' : 'anon'}`);
+      const ours = headers.get('apikey') === 'test-db-key';
+      await tx.exec(`set local role ${ours ? 'service_role' : 'anon'}`);
       if (method === 'GET') {
         const order = q.get('order'), limit = q.get('limit');
         return Response.json(await rows(`select coalesce(json_agg(r), '[]') v from (select ${q.get('select') ?? '*'} from public.${table}${where(q)}${
           order ? ' order by ' + order.replaceAll('.', ' ') : ''}${limit ? ' limit ' + limit : ''}) r`));
       }
-      if (method === 'POST') body.created_at ??= now;      // the live table says now() here
+      if (method === 'POST' && ours) body.created_at ??= now;      // the live table says now() here
       const cols = Object.keys(body).join(', '), from = `select ${cols} from json_populate_record(null::public.${table}, $1)`;
-      const made = await rows(`with r as (${method === 'POST'
+      const change = method === 'POST'
         ? `insert into public.${table} (${cols}) ${from}${prefer.includes('ignore-duplicates') ? ' on conflict do nothing' : ''}`
-        : `update public.${table} set (${cols}) = (${from})${where(q)}`} returning *) select coalesce(json_agg(r), '[]') v from r`, body);
-      return prefer.includes('minimal') ? new Response(null, { status: 201 }) : Response.json(made);
+        : `update public.${table} set (${cols}) = (${from})${where(q)}`;
+      if (prefer.includes('minimal')) {                            // nothing is read back, so a key that may only write can use it
+        await tx.query(change, [JSON.stringify(body)]);
+        return new Response(null, { status: 201 });
+      }
+      return Response.json(await rows(`with r as (${change} returning *) select coalesce(json_agg(r), '[]') v from r`, body));
     });
   } catch (e) {
     const { code, message } = e as { code?: string; message: string };

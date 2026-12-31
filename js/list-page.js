@@ -3,9 +3,85 @@
    Reads the form, checks it, hands it to GNList (js/list-capture.js),
    and only shows "You're in" when the row really landed.
    Anything that couldn't send is retried while the page is open and on the next visit.
+
+   An email typed here is only a request (net_006): its owner has to press a button in an email first.
+   GNDSignup (js/signup.js) asks for that email, with the same id. "Email me about this event" doesn't need it.
+   Tests: node --test tests/
 ============================================ */
-(function () {
+(function (root) {
   'use strict';
+  var TEXTS_LIVE = false;
+
+  /* ─── what to ask for, and what to say (tested) ─────────────── */
+  function joinsByEmail(kind, f) { return kind === 'rsvp' ? f.join_email === true : f.consent_email === true; }
+
+  /* The real answer, or 'waiting' if it takes longer than ms. While Cloudflare asks them something the page has to stay. */
+  function firstAnswer(answer, asking, ms) {
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function look() {
+        if (asking()) timer = setTimeout(look, 300); else resolve('waiting');
+      }, ms);
+      answer.then(function (a) { clearTimeout(timer); resolve(a); });
+    });
+  }
+
+  /* 'sent', 'tomorrow', '' (no confirm email: Jerome's switch is off), 'queued' (on this device, goes out on the next visit) or 'failed' */
+  function inOneWord(r) { return r.ok ? r.confirm || '' : r.queued ? 'queued' : 'failed'; }
+
+  /* Saves the sign-up and asks for the confirm email at the same time. Only the first one decides if they're in.
+     Resolves what GNList says, and when it saved: confirm, plus later (a promise) if confirm is still 'waiting'. */
+  function signUp(o) {
+    var f = o.fields, answer = Promise.resolve('');
+    if (o.conf && !f.website && joinsByEmail(o.kind, f) && !(root.GNList || require('./list-capture.js')).buildRow(o.kind, f, o.meta).error) {
+      answer = o.conf.submit({ email: f.email, first_name: f.full_name.trim().split(/\s+/)[0], consent: true }, {
+        site: 'gasnoir.digital', client_id: o.id, src: o.meta.src, started_at: o.shownAt,
+        consentVersion: o.kind === 'rsvp' ? 'gnd-rsvp-2027-01-v1-draft' : 'gnd-join-2027-01-v1-draft',
+        source: o.kind + '-page', page: '/' + o.kind + '/'
+      }).then(inOneWord);
+    }
+    return o.cap.submit(o.kind, f, o.meta, { client_id: o.id }).then(function (r) {
+      if (!r.ok) return r;
+      return firstAnswer(answer, o.asking, o.ms).then(function (now) {
+        return now === 'waiting' ? { ok: true, confirm: now, later: answer } : { ok: true, confirm: now };
+      });
+    });
+  }
+
+  function doneText(kind, sms, email) {
+    var what = kind === 'rsvp' ? 'the details' : 'when something\'s on';
+    if (sms && email) return 'We\'ll email you ' + what + ', and text you too once our texts start. To leave, tap unsubscribe in any email or reply STOP to any text. If you ever replied STOP to us, reply START to that text to get texts again.';
+    if (sms) return 'Our texts start soon, and we\'ll text you ' + what + ' then. Want them sooner? ' + (kind === 'rsvp' ? 'RSVP' : 'Sign up') + ' again and tick "Email me". To stop texts, reply STOP any time. If you ever replied STOP to us, reply START to that text to get them again.';
+    return kind === 'rsvp'
+      ? 'You\'re on the guest list. We\'ll email you the details. Every email has an unsubscribe link.'
+      : 'You\'re saved. We\'ll email you when something\'s on. Every email has an unsubscribe link.';
+  }
+
+  /* What the page says once the sign-up is saved. An RSVP is settled whatever happens to the button: that's only about future events. */
+  function words(kind, f, confirm) {
+    var write = ' or write to hello@gasnoir.digital.';
+    if (kind === 'rsvp') {
+      return { title: 'You\'re in', text: doneText(kind, f.consent_sms, f.consent_email) + ({
+        sent: ' One more step for future events: check your email and press the button in it.',
+        tomorrow: ' For future events, one more email comes tomorrow. Press the button in it.',
+        waiting: ' If an email from us asks you to press a button, press it, and you\'ll hear about future events too.',
+        queued: ' The email that signs you up for future events didn\'t go out. Open this page again later and we\'ll try again,' + write,
+        failed: ' The email that signs you up for future events didn\'t go out. RSVP again later,' + write
+      }[confirm] || '') };
+    }
+    var texts = f.consent_sms ? ' We\'ll text you too once our texts start. To stop texts, reply STOP any time. If you ever replied STOP to us, reply START to that text to get them again.' : '';
+    var after = ' After that, we\'ll email you when something\'s on.' + texts;
+    return {
+      sent: { title: 'One more step', text: 'Check your email and press the button in it.' + after + ' Nothing there? Look in your spam folder.' },
+      tomorrow: { title: 'One more step', text: 'We\'ve already sent a few emails today, so yours comes tomorrow. Press the button in it.' + after },
+      waiting: { title: 'You\'re saved', text: 'If an email from us asks you to press a button, press it. That tells us the address is yours.' + texts },
+      queued: { title: 'You\'re saved', text: 'But the email that checks your address didn\'t go out. Open this page again later and we\'ll try again,' + write + texts },
+      failed: { title: 'You\'re saved', text: 'But the email that checks your address didn\'t go out. Sign up again later,' + write + texts }
+    }[confirm] || { title: 'You\'re on the list', text: doneText(kind, f.consent_sms, f.consent_email) };
+  }
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { signUp: signUp, words: words, firstAnswer: firstAnswer }; return; }
+
+  /* ─── the page ──────────────────────────────────────────────── */
   var CFG = {
     url: 'https://zvwriojpfjbcyszovggk.supabase.co',
     key: 'sb_publishable_8BtZE8ixahhRAfr1ZYFslw_MUVFM3AC'          // publishable: can insert a sign-up and nothing else
@@ -21,11 +97,21 @@
   var btn = form.querySelector('button[type=submit]');
   var done = document.getElementById('gn-done');
   var clientId = window.GNList.uuid();                               // one id per form fill: tapping again never doubles it
+  var shownAt = Date.now();
 
   btn.disabled = false;                                              // the form only works once this script is running
 
+  // ---------- the confirm email ----------
+  var asking = false, S = window.GNDSignup, slot = document.getElementById('gn-person'), conf = null;   // asking: Cloudflare is showing its "are you a person" box
+  if (S && slot && S.isConfigured()) conf = S.create({ endpoint: S.CONFIG.endpoint, getToken: S.tokenGetter(slot, function (on) {
+    if (on) { statusEl.className = 'status'; statusEl.textContent = 'One quick check that you\'re a person, just above.'; }
+    else if (asking) statusEl.textContent = '';
+    asking = on;
+  }) });
+  function resendConfirm() { if (conf && conf.queued()) conf.flush(); }   // in the background: it never shows that box
+
   // ---------- resend anything that couldn't go out ----------
-  var waits = [5000, 15000, 45000, 120000], tries = 0, timer = null, flushing = false;
+  var waits = [5000, 15000, 45000, 120000], tries = 0, timer = null, flushing = false, asksForConfirm = false;
   function retry() {
     if (flushing || !cap.queued()) return;
     flushing = true;
@@ -34,16 +120,15 @@
       if (sent && statusEl.getAttribute('data-queued') === '1') {
         statusEl.removeAttribute('data-queued');
         statusEl.className = 'status ok';
-        statusEl.textContent = 'Sent. You\'re in.';
+        statusEl.textContent = 'Sent. ' + (asksForConfirm ? 'If an email from us asks you to press a button, press it.' : 'You\'re in.');
       }
+      if (sent) resendConfirm();
       if (cap.queued() && tries < waits.length) { clearTimeout(timer); timer = setTimeout(retry, waits[tries++]); }
     });
   }
-  retry();
-  window.addEventListener('online', function () { tries = 0; retry(); });
+  retry(); resendConfirm();
+  window.addEventListener('online', function () { tries = 0; retry(); resendConfirm(); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') retry(); });
-
-  var TEXTS_LIVE = false;
 
   // ---------- messages ----------
   var MESSAGES = {
@@ -58,14 +143,6 @@
     offline: ['', 'No connection right now, and this browser can\'t save it for later. Try again when you\'re back online.']
   };
 
-  function doneText(sms, email) {
-    var what = kind === 'rsvp' ? 'the details' : 'when something\'s on';
-    if (sms && email) return 'We\'ll email you ' + what + ', and text you too once our texts start. To leave, tap unsubscribe in any email or reply STOP to any text. If you ever replied STOP to us, reply START to that text to get texts again.';
-    if (sms) return 'Our texts start soon, and we\'ll text you ' + what + ' then. Want them sooner? ' + (kind === 'rsvp' ? 'RSVP' : 'Sign up') + ' again and tick "Email me". To stop texts, reply STOP any time. If you ever replied STOP to us, reply START to that text to get them again.';
-    return kind === 'rsvp'
-      ? 'You\'re on the guest list. We\'ll email you the details. Every email has an unsubscribe link.'
-      : 'You\'re saved. We\'ll email you when something\'s on. Every email has an unsubscribe link.';
-  }
   function el(id) { return document.getElementById(id); }
   function val(id) { var e = el(id); return e ? e.value : ''; }
   function isChecked(id) { var e = el(id); return !!(e && e.checked); }
@@ -106,12 +183,17 @@
     // Texts aren't live yet: an RSVP must also tick email, or the details never reach them. Set to true when Twilio is approved.
     if (!TEXTS_LIVE && kind === 'rsvp' && fields.consent_sms && !fields.consent_email) { showError('textsoff'); return; }
     btn.disabled = true; btn.textContent = 'Saving…';
-    cap.submit(kind, fields, meta, { client_id: clientId }).then(function (r) {
+    asksForConfirm = !!conf && joinsByEmail(kind, fields);
+    function say(confirm) {
+      var w = words(kind, fields, confirm);
+      el('gn-done-title').textContent = w.title; el('gn-done-text').textContent = w.text;
+    }
+    signUp({ kind: kind, fields: fields, meta: meta, id: clientId, shownAt: shownAt, cap: cap, conf: conf, asking: function () { return asking; }, ms: 8000 }).then(function (r) {
       btn.disabled = false; btn.textContent = btn.getAttribute('data-label');
       if (r.ok) {
         clientId = window.GNList.uuid();
-        var t = el('gn-done-text');
-        if (t) t.textContent = doneText(fields.consent_sms, fields.consent_email);
+        say(r.confirm);
+        if (r.later) r.later.then(say);
         form.hidden = true; done.hidden = false; done.focus(); return;
       }
       if (r.error) { showError(r.error); return; }
@@ -126,4 +208,4 @@
       statusEl.textContent = 'We couldn\'t save that. Check your details and try again.';
     });
   });
-})();
+})(typeof window !== 'undefined' ? window : globalThis);

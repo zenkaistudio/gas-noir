@@ -693,6 +693,13 @@ begin
   v := pg_temp.signup('yes@example.test', feb); perform pg_temp.press(v, feb); perform cal_contacts_add(100, feb);
   assert pg_temp.labels('yes@example.test') = array['events-calendar','gasnoir-list-email','organizer'] and pg_temp.reach('yes@example.test', 'all'), 'now they get invites';
 
+  -- F33: the boxes on /list/ and /rsvp/ name Gas Noir's events too
+  assert cal_names_invites('gnd-events-2027-01-v1-draft') and cal_names_invites('gnd-join-2027-01-v1-draft') and cal_names_invites('gnd-rsvp-2027-01-v1-draft'), 'these three name invites';
+  assert not cal_names_invites('gnd-list-2026-12-v1-draft') and not cal_names_invites('gnd-guide-2026-12-v1-draft') and not cal_names_invites(null), 'these don''t';
+  v := pg_temp.signup('list@example.test', jan, 'list-page', 'gnd-join-2027-01-v1-draft'); perform pg_temp.press(v, jan);
+  w := pg_temp.signup('rsvp@example.test', jan, 'rsvp-page', 'gnd-rsvp-2027-01-v1-draft'); perform pg_temp.press(w, jan); perform cal_contacts_add(100, feb);
+  assert pg_temp.reach('list@example.test', 'all') and pg_temp.reach('rsvp@example.test', 'all'), 'one press is enough';
+
   -- somebody Jerome added himself: once they use a form, their own choices win
   perform net_upsert_contact('{"full_name":"A Friend","email":"friend@example.test","tags":["inner-circle"],"source":"vcard"}');
   assert pg_temp.reach('friend@example.test', 'all'), 'his own import';
