@@ -6,11 +6,11 @@
 (function (root) {
   'use strict';
 
-  /* No prices until Jerome confirms them. */
+  /* Prices confirmed by Jerome, Dec 30, 2026. The page's cards show the same amounts; a test compares them. */
   var SESSIONS = {
-    stills: { name: 'Stills', what: 'Just stills.' },
-    hour: { name: 'The hour', what: 'One hour. Stills and short video.' },
-    shorts: { name: 'The edit', what: 'Two edited shorts, plus edited photos.' }
+    stills: { price: '$50', name: 'Stills', what: 'Just stills.' },
+    hour: { price: '$100', name: 'The hour', what: 'One hour. Stills and short video.' },
+    shorts: { price: '$250', name: 'The edit', what: 'Two edited shorts, plus edited photos.' }
   };
   var TIMES = { midday: 'Midday', afternoon: 'Afternoon', evening: 'Evening' };
   var QUEUE = 'gnd_capture_queue_v1';   // QUEUE_KEY in /js/capture.js
@@ -55,7 +55,7 @@
 
     var s = invited ? null : SESSIONS[f.session], minor = f.who === 'guardian';
     var lines = [
-      invited ? 'INVITED CREATOR, code ' + code + (CODES.indexOf(code) < 0 ? ' (CODE NOT RECOGNISED, check who this is)' : '') : 'PAID SESSION, ' + s.name + ' (no price shown when they signed up)',
+      invited ? 'INVITED CREATOR, code ' + code + (CODES.indexOf(code) < 0 ? ' (CODE NOT RECOGNISED, check who this is)' : '') : 'PAID SESSION, ' + s.price + ', ' + s.name,
       'Phone: ' + phone,
       'Wants: ' + (str(f.want, 1500) || '-'),
       'Photo use: ' + (invited ? 'WILL BE USED, the page says so before they join (no box to tick)' : f.photo_ok === true ? 'YES, Gas Noir Digital and @thereelmonty may post their photos and video' : 'NO, ask before posting'),
@@ -63,10 +63,11 @@
     ];
     var row = {
       name: name, email: email,
-      service: 'Jan 24 shoot' + (minor ? ', UNDER 18' : '') + ': ' + (s ? s.name + '. ' + s.what : 'invited creator'),
+      service: 'Jan 24 shoot' + (minor ? ', UNDER 18' : '') + ': ' + (s ? s.price + ' ' + s.name + '. ' + s.what : 'invited creator'),
       times: times.map(function (t) { return TIMES[t]; }).join(', '),
       message: lines.join('\n')
     };
+    if (s) row.budget = s.price;
     if (handle(f.instagram)) row.business = handle(f.instagram);
     return { row: row };
   }
@@ -92,8 +93,9 @@
   function setInvited(on) {
     invited = on;
     form.classList.toggle('invited', on);
+    doc.documentElement.classList.toggle('inv', on);   // set in the page head too, so prices never flash on an invite link
     $('s-session').hidden = on; $('s-code').hidden = !on;
-    $('pay').textContent = on ? 'Nothing to pay. We confirm the details with you by email.' : 'Nothing to pay today. We confirm the price and details with you before you pay.';
+    $('pay').textContent = on ? 'Nothing to pay. We confirm the details with you by email.' : 'Nothing to pay today. We confirm the details with you before you pay.';
     $('swap').textContent = on ? 'No code? Book a paid session' : 'Got a creator invite code?';
     $('photo-ask').hidden = on; $('photo-note').hidden = !on;
   }

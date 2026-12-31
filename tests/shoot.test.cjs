@@ -9,11 +9,37 @@ const good = { session: 'hour', times: ['midday', 'evening'], name: ' Ada Lovela
   instagram: '@ada', want: 'Headshots', photo_ok: false, who: 'adult', code: '' };
 const mk = (o) => S.build(Object.assign({}, good, o));
 
-test('no price is public until Jerome confirms them (Dec 24: "hide prices until we confirm hours and stuff")', () => {
-  for (const f of ['index.html', 'shoot.js', 'shoot.css']) {
-    assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../shoot', f), 'utf8'), /\$\s?\d{2}/, f);
+test('prices are the ones Jerome confirmed (Dec 30: "Yes, they\'re final"), and the page shows the same ones the form saves', () => {
+  assert.deepStrictEqual(Object.values(S.SESSIONS).map((s) => s.price), ['$50', '$100', '$250']);
+  const page = fs.readFileSync(path.join(__dirname, '../shoot/index.html'), 'utf8');
+  for (const [key, s] of Object.entries(S.SESSIONS)) {
+    const card = page.split('\n').find((l) => l.includes(`name="session" value="${key}"`));
+    assert.ok(card.includes(`<b class="price">${s.price}</b><b>${s.name}</b><i>${s.what}</i>`), key);
   }
-  assert.match(fs.readFileSync(path.join(__dirname, '../shoot/index.html'), 'utf8'), /We&rsquo;re still confirming prices/);
+  assert.match(page, /<meta name="description" content="[^"$]*\$50, \$100 or \$250\. Join the early list\." \/>/);
+  assert.strictEqual(page.match(/\$\s?\d/g).length, 6, 'three cards and the description, nowhere else');
+  assert.doesNotMatch(page + fs.readFileSync(path.join(__dirname, '../shoot/shoot.js'), 'utf8'), /confirming prices|confirm the price|no price shown/i);
+});
+
+test('every session saves its own price and name', () => {
+  for (const [session, price, name] of [['stills', '$50', 'Stills'], ['hour', '$100', 'The hour'], ['shorts', '$250', 'The edit']]) {
+    const r = mk({ session }).row;
+    assert.strictEqual(r.budget, price, session);
+    assert.ok(r.service.startsWith(`Jan 24 shoot: ${price} ${name}. `), r.service);
+    assert.strictEqual(r.message.split('\n')[0], `PAID SESSION, ${price}, ${name}`);
+  }
+});
+
+test('an invite link never shows the prices, not even before the form script loads', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../shoot/index.html'), 'utf8');
+  const head = /<script>(if\([^<]+)<\/script>/.exec(page.slice(0, page.indexOf('</head>')))[1];
+  const run = (search) => { const documentElement = { className: '' }; new Function('location', 'document', head)({ search }, { documentElement }); return documentElement.className; };
+  for (const s of ['?code=FRAME24', '?src=dm&code=frame17', '?code=FRAME24&src=dm']) assert.strictEqual(run(s), 'inv', s);
+  for (const s of ['', '?src=flyer', '?code=', '?code=%3Cb%3E']) assert.strictEqual(run(s), '', s);
+  assert.match(fs.readFileSync(path.join(__dirname, '../shoot/shoot.css'), 'utf8'), /\.inv #s-session\{display:none\}/);
+  const js = fs.readFileSync(path.join(__dirname, '../shoot/shoot.js'), 'utf8');
+  assert.match(js, /documentElement\.classList\.toggle\('inv', on\)/);
+  assert.match(js, /\$\('s-session'\)\.hidden = on;/);
 });
 
 test('the date and hours are Sunday, January 24, 12 to 10 PM everywhere (Jerome, Dec 30)', () => {
@@ -39,10 +65,10 @@ test('a paid request lands in the right columns', () => {
   assert.strictEqual(r.name, 'Ada Lovelace');
   assert.strictEqual(r.email, 'ada@example.com');
   assert.strictEqual(r.business, '@ada');
-  assert.strictEqual(r.budget, undefined);
-  assert.match(r.service, /^Jan 24 shoot: The hour\. One hour/);
+  assert.strictEqual(r.budget, '$100');
+  assert.match(r.service, /^Jan 24 shoot: \$100 The hour\. One hour/);
   assert.strictEqual(r.times, 'Midday, Evening');
-  assert.match(r.message, /^PAID SESSION, The hour \(no price shown when they signed up\)$/m);
+  assert.match(r.message, /^PAID SESSION, \$100, The hour$/m);
   assert.match(r.message, /Phone: 416 555 0123/);
   assert.match(r.message, /Wants: Headshots/);
   assert.match(r.message, /Photo use: NO/);
