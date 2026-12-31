@@ -1,20 +1,20 @@
 /* ============================================
-   GAS NOIR: photo shoot, Sunday January 17, 2027. Early list.
+   GAS NOIR: photo shoot, Sunday January 24, 2027, 12 to 10 PM. Early list.
    Rules first (pure, tested in ../tests), page wiring second.
    Saves through the site's own /js/capture.js into gnd_site_requests, so Jerome gets the usual alert.
 ============================================ */
 (function (root) {
   'use strict';
 
-  /* No prices until Jerome confirms them. */
+  /* Prices confirmed by Jerome, Dec 30, 2026. The page's cards show the same amounts; a test compares them. */
   var SESSIONS = {
-    stills: { name: 'Stills', what: 'Just stills.' },
-    hour: { name: 'The hour', what: 'One hour. Stills and short video.' },
-    shorts: { name: 'The edit', what: 'Two edited shorts, plus edited photos.' }
+    stills: { price: '$50', name: 'Stills', what: 'Just stills.' },
+    hour: { price: '$100', name: 'The hour', what: 'One hour. Stills and short video.' },
+    shorts: { price: '$250', name: 'The edit', what: 'Two edited shorts, plus edited photos.' }
   };
-  var TIMES = { morning: 'Morning', midday: 'Midday', afternoon: 'Afternoon', evening: 'Evening' };
+  var TIMES = { midday: 'Midday', afternoon: 'Afternoon', evening: 'Evening' };
   var QUEUE = 'gnd_capture_queue_v1';   // QUEUE_KEY in /js/capture.js
-  var CODES = ['FRAME17'];           // a convenience, not a lock: Jerome approves every invited creator
+  var CODES = ['FRAME24', 'FRAME17'];   // a convenience, not a lock: Jerome approves every invited creator
 
   function str(v, max) { return v === undefined || v === null ? '' : String(v).replace(/\s+/g, ' ').trim().slice(0, max); }
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -28,7 +28,7 @@
   }
   /* Is one of OUR sign-ups waiting on this device? The queue is shared with every page of the site. */
   function waiting(storage) {
-    try { return JSON.parse(storage.getItem(QUEUE) || '[]').some(function (x) { return /^Jan 17 shoot/.test(x.service || ''); }); } catch (e) { return false; }
+    try { return JSON.parse(storage.getItem(QUEUE) || '[]').some(function (x) { return /^Jan (17|24) shoot/.test(x.service || ''); }); } catch (e) { return false; }
   }
   /* Take one waiting row out of capture.js's on-device queue. */
   function unqueue(storage, id) {
@@ -55,7 +55,7 @@
 
     var s = invited ? null : SESSIONS[f.session], minor = f.who === 'guardian';
     var lines = [
-      invited ? 'INVITED CREATOR, code ' + code + (CODES.indexOf(code) < 0 ? ' (CODE NOT RECOGNISED, check who this is)' : '') : 'PAID SESSION, ' + s.name + ' (no price shown when they signed up)',
+      invited ? 'INVITED CREATOR, code ' + code + (CODES.indexOf(code) < 0 ? ' (CODE NOT RECOGNISED, check who this is)' : '') : 'PAID SESSION, ' + s.price + ', ' + s.name,
       'Phone: ' + phone,
       'Wants: ' + (str(f.want, 1500) || '-'),
       'Photo use: ' + (invited ? 'WILL BE USED, the page says so before they join (no box to tick)' : f.photo_ok === true ? 'YES, Gas Noir Digital and @thereelmonty may post their photos and video' : 'NO, ask before posting'),
@@ -63,10 +63,11 @@
     ];
     var row = {
       name: name, email: email,
-      service: 'Jan 17 shoot' + (minor ? ', UNDER 18' : '') + ': ' + (s ? s.name + '. ' + s.what : 'invited creator'),
+      service: 'Jan 24 shoot' + (minor ? ', UNDER 18' : '') + ': ' + (s ? s.price + ' ' + s.name + '. ' + s.what : 'invited creator'),
       times: times.map(function (t) { return TIMES[t]; }).join(', '),
       message: lines.join('\n')
     };
+    if (s) row.budget = s.price;
     if (handle(f.instagram)) row.business = handle(f.instagram);
     return { row: row };
   }
@@ -92,8 +93,9 @@
   function setInvited(on) {
     invited = on;
     form.classList.toggle('invited', on);
+    doc.documentElement.classList.toggle('inv', on);   // set in the page head too, so prices never flash on an invite link
     $('s-session').hidden = on; $('s-code').hidden = !on;
-    $('pay').textContent = on ? 'Nothing to pay. We confirm the details with you by email.' : 'Nothing to pay today. We confirm the price and details with you before you pay.';
+    $('pay').textContent = on ? 'Nothing to pay. We confirm the details with you by email.' : 'Nothing to pay today. We confirm the details with you before you pay.';
     $('swap').textContent = on ? 'No code? Book a paid session' : 'Got a creator invite code?';
     $('photo-ask').hidden = on; $('photo-note').hidden = !on;
   }
@@ -120,7 +122,7 @@
     var s = $('status'); s.textContent = text;
     if (!mail) return;
     var a = doc.createElement('a');
-    a.href = 'mailto:' + MAIL + '?subject=' + encodeURIComponent('January 17 shoot') + '&body=' + encodeURIComponent(mail);
+    a.href = 'mailto:' + MAIL + '?subject=' + encodeURIComponent('January 24 shoot') + '&body=' + encodeURIComponent(mail);
     a.textContent = 'Email us instead';
     s.append(' ', a);
   }
@@ -147,7 +149,7 @@
     Promise.race([client.submit('booking', r.row, last.id), slow]).then(function (out) {
       busy = false; btn.disabled = false; btn.textContent = label;
       if (out.ok) {
-        $('done-t').textContent = invited ? 'We’ll check your invite and email you when the hours are set.' : 'When the hours are set, you’ll get an email and 24 hours to pick your time before everyone else.';
+        $('done-t').textContent = invited ? 'We’ll check your invite and email you when booking opens.' : 'When booking opens, you’ll get an email and 24 hours to pick your time before everyone else.';
         form.hidden = true; $('join').hidden = true; $('earlier').hidden = true; $('done').hidden = false; $('done').focus();
       } else if (out.queued) say('We couldn’t reach our server. Your answers are saved on this device and will send when you open this page again.', plain);
       else say('That didn’t go through.', plain);
