@@ -26,12 +26,12 @@ Deno.test('submit: checks come in the order the spec gives them', async () => {
   const bad: Row = { website: 'x', elapsed_ms: 100, title: '', date: '2026-01-01', turnstile_token: '', flyer: 'x'.repeat(1_100_000) };
   let headers: Record<string, string> = { Origin: 'https://elsewhere.example' };
   const next = async () => { const r = await s.call(handle, 'calendar/submit', form(bad), headers); return [r.status, r.body.error, r.body.fields]; };
-  assertEquals(await next(), [409, 'closed', undefined]);
-  await s.sql('update cal_state set submit_on = true');
   assertEquals(await next(), [403, 'origin', undefined]);
   headers = { Origin: 'https://gasnoir.digital' };
   assertEquals(await next(), [413, 'too_large', undefined]);
   delete bad.flyer;
+  assertEquals(await next(), [409, 'closed', undefined]);
+  await s.sql('update cal_state set submit_on = true');
   assertEquals(await next(), [422, 'rejected', undefined]);
   delete bad.website;
   assertEquals(await next(), [429, 'too_fast', undefined]);
@@ -45,6 +45,12 @@ Deno.test('submit: checks come in the order the spec gives them', async () => {
   assertEquals([await s.sql('select * from cal_events'), s.brevo.emails], [[], []]);
   s.turnstile.hostname = 'gasnoir.digital';
   assertEquals(await next(), [200, undefined, undefined]);
+});
+
+Deno.test('submit: with submissions off, the whole form is read before the answer. Live, an answer in the middle of a big flyer never arrives', async () => {
+  await using s = await stage();
+  const req = new Request('https://fn.example/calendar/submit', { method: 'POST', headers: { Origin: 'https://gasnoir.digital' }, body: JSON.stringify(form({ flyer: SAMPLE_JPEG })) });
+  assertEquals([(await handle(req, s.env, s.fetch, s.later, s.now)).status, req.bodyUsed], [409, true]);
 });
 
 Deno.test('submit: the browser may ask first, only from our site, and nonsense is turned away', async () => {

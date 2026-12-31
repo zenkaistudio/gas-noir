@@ -136,6 +136,10 @@ test('U1 submit page: says what is missing before anything is sent, and leaves t
   assert.deepEqual(S.missing({ ...full, price: 'from' }), { amount: 'missing' });
 });
 
+test('after sending: an organizer whose event is months away reads why it is not on the calendar yet', () => {
+  assert.match(read('events/submit/index.html'), /<div id="done" hidden>[^]*The calendar shows this month and next\.[^]*<\/div>/);
+});
+
 test('B5 submit: three tries with a wait between them, then it stops. A clear no is not tried again', async () => {
   const run = async (...answers) => {
     const waits = [];

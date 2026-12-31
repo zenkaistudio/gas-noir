@@ -38,7 +38,6 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch, late
   if (req.method !== 'POST') return answer(405, { error: 'method' });
   try {
     if (NEEDS.some((name) => !env.get(name))) return answer(503, { error: 'not-configured' });
-    if (route === 'submit' && !await isOpen(c)) return answer(409, { error: 'closed' });
     if (route === 'issue' && scheduler) {
       const { month, action } = await req.json();
       const test = action === 'test' ? await testSend(c, month) : action === 'test-count' && await testCount(c);
@@ -48,6 +47,7 @@ export async function handle(req: Request, env: Env, doFetch: typeof fetch, late
     if (Number(req.headers.get('Content-Length')) > MAX_BODY) return answer(413, { error: 'too_large' });
     const raw = await req.text();
     if (raw.length > MAX_BODY) return answer(413, { error: 'too_large' });
+    if (route === 'submit' && !await isOpen(c)) return answer(409, { error: 'closed' });      // after reading: an answer in the middle of a big flyer never arrives
     const b = (() => { try { return JSON.parse(raw); } catch { return null; } })();
     if (!b || typeof b !== 'object') return answer(400, { error: 'json' });
     return answer(...await PAGES[route](c, b));
