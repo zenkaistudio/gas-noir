@@ -1344,8 +1344,9 @@ section {
 .feature-card:hover .feature-card-link,
 .feature-card:focus-visible .feature-card-link { border-bottom-width: 2px; padding-bottom: 3px; }
 
+.feature-card + .feature-card { margin-top: 1.5rem; }
 .collections .feature-card { margin-bottom: 1.5rem; }
-.case-grid .feature-card { grid-column: 1 / -1; }
+.case-grid .feature-card { grid-column: 1 / -1; margin-top: 0; }
 
 @media (max-width: 768px) { .feature-card { grid-template-columns: 1fr; } }
 
