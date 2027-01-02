@@ -245,7 +245,13 @@ test('browser consent wording equals the server copy, for every wording', () => 
     // The December wordings are what people agreed to, so they keep the address they had. New ones name hello@.
     assert.ok(copy(version).includes(version.includes('2026-12') ? 'jerome.gasnoirdigital@gmail.com' : 'hello@gasnoir.digital'), version);
   }
-  assert.match(copy('gnd-guide-2026-12-v1-draft'), /the guide, two follow-ups and news/);
+  // January changed the address and nothing else.
+  for (const form of ['list', 'guide']) {
+    assert.equal(copy('gnd-' + form + '-2027-01-v1-draft'),
+      copy('gnd-' + form + '-2026-12-v1-draft').replace('jerome.gasnoirdigital@gmail.com', 'hello@gasnoir.digital'));
+  }
+  assert.match(copy('gnd-guide-2027-01-v1-draft'), /the guide, two follow-ups and news/);
+  assert.equal(S.CONFIG.consentVersion, 'gnd-list-2027-01-v1-draft');
   assert.equal(S.consentText(S.CONFIG), copy(S.CONFIG.consentVersion));
   const free = fs.readFileSync(path.join(__dirname, '..', 'free', 'index.html'), 'utf8');
   assert.match(free, /data-signup-consent="gnd-guide-2026-12-v1-draft"/);

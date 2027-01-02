@@ -18,7 +18,7 @@ export const SITE_CONFIG: Record<string, SiteCfg> = {
   'gasnoir.digital': {
     origins: ['https://gasnoir.digital', 'https://www.gasnoir.digital'],
     hostnames: ['gasnoir.digital', 'www.gasnoir.digital'],
-    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft', 'gnd-events-2027-01-v1-draft', 'gnd-join-2027-01-v1-draft', 'gnd-rsvp-2027-01-v1-draft'],
+    consentVersions: ['gnd-list-2026-12-v1-draft', 'gnd-guide-2026-12-v1-draft', 'gnd-list-2027-01-v1-draft', 'gnd-guide-2027-01-v1-draft', 'gnd-events-2027-01-v1-draft', 'gnd-join-2027-01-v1-draft', 'gnd-rsvp-2027-01-v1-draft'],
     secretEnv: 'TURNSTILE_SECRET',
   },
   'gasnoir.ca': {
@@ -45,6 +45,13 @@ export const CONSENT: Record<string, string> = {
   'gnd-guide-2026-12-v1-draft':
     'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ' +
     'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, jerome.gasnoirdigital@gmail.com. Privacy policy: https://gasnoir.digital/privacy-policy',
+  // The same two, with hello@ in place of Jerome's own inbox. The December ones stay for pages already open.
+  'gnd-list-2027-01-v1-draft':
+    'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ' +
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',
+  'gnd-guide-2027-01-v1-draft':
+    'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ' +
+    'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',
   'gnd-events-2027-01-v1-draft':
     'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. ' +
     'Gas Noir Digital, 3 Summerland Terrace, Etobicoke, ON M9A 0B4, hello@gasnoir.digital. Privacy policy: https://gasnoir.digital/privacy-policy',

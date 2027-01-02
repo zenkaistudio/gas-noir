@@ -94,9 +94,13 @@ Deno.test('too fast → 429 too_fast (browser keeps it queued), nothing called',
   assertEquals(calls.length, 0);
 });
 
-Deno.test('stored consent names the monitored gmail, not hello@', () => {
-  assertEquals(CONSENT['gnd-list-2026-12-v1-draft'].includes('jerome.gasnoirdigital@gmail.com'), true);
-  assertEquals(CONSENT['gnd-list-2026-12-v1-draft'].includes('hello@'), false);
+Deno.test('the December wordings keep the address people agreed to, and are still taken from pages already open', () => {
+  for (const form of ['list', 'guide']) {
+    const [old, now] = [`gnd-${form}-2026-12-v1-draft`, `gnd-${form}-2027-01-v1-draft`];
+    assertEquals([CONSENT[old].includes('jerome.gasnoirdigital@gmail.com'), CONSENT[old].includes('hello@')], [true, false]);
+    assertEquals([CONSENT[now]?.includes('hello@gasnoir.digital'), CONSENT[now]?.includes('gmail')], [true, false]);
+    assertEquals([old, now].filter((v) => !SITE_CONFIG['gasnoir.digital'].consentVersions.includes(v)), []);
+  }
 });
 
 Deno.test('Turnstile fail, wrong hostname or missing token → 403, no insert', async () => {

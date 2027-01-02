@@ -36,7 +36,7 @@
     siteKey: '0x4AAAAAAG-0anzCGSSw1_Pw',            // Cloudflare Turnstile site key (public)
     mailingAddress: '3 Summerland Terrace, Etobicoke, ON M9A 0B4',     // CASL mailing address
     site: 'gasnoir.digital',
-    consentVersion: 'gnd-list-2026-12-v1-draft',   // server copy: CONSENT in supabase/functions/capture/handler.ts
+    consentVersion: 'gnd-list-2027-01-v1-draft',   // server copy: CONSENT in supabase/functions/capture/handler.ts
     email: 'hello@gasnoir.digital',               // forwards to Jerome's Gmail
     privacyUrl: 'https://gasnoir.digital/privacy-policy',
     // Where Jerome's alert looks, for when our own service is down. Public key, same as js/pages.js.
@@ -48,6 +48,8 @@
   var CONSENT = {
     'gnd-list-2026-12-v1-draft': 'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ',
     'gnd-guide-2026-12-v1-draft': 'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ',
+    'gnd-list-2027-01-v1-draft': 'Yes, email me news, offers and event updates from Gas Noir Digital. I can unsubscribe anytime. ',
+    'gnd-guide-2027-01-v1-draft': 'Yes, email me the guide, two follow-ups and news from Gas Noir Digital. I can unsubscribe anytime. ',
     'gnd-events-2027-01-v1-draft': 'Send me the monthly events email and invites to Gas Noir events. I can unsubscribe anytime. ',
     'gnd-join-2027-01-v1-draft': 'Email me about Gas Noir events and news. Every email has an unsubscribe link. ',            // the box on /list/
     'gnd-rsvp-2027-01-v1-draft': 'Email me about future Gas Noir events and news. Every email has an unsubscribe link. '      // "future events" on /rsvp/

@@ -6,7 +6,8 @@ import { stage } from './stage.ts';
 
 type Stage = Awaited<ReturnType<typeof stage>>;
 const ADA = 'ada@example.test', GUIDE_LIST = 7, EVENTS_LIST = 8, SECRET = { 'x-guide-secret': 'test-secret' };
-const EVENTS = 'gnd-events-2027-01-v1-draft', LIST = 'gnd-list-2026-12-v1-draft', GUIDE = 'gnd-guide-2026-12-v1-draft';
+const EVENTS = 'gnd-events-2027-01-v1-draft', LIST = 'gnd-list-2027-01-v1-draft', GUIDE = 'gnd-guide-2027-01-v1-draft';
+const DECEMBER: Record<string, string> = { 'gnd-list-2026-12-v1-draft': LIST, 'gnd-guide-2026-12-v1-draft': GUIDE };   // the same forms, on a page opened before the change
 const JOIN = 'gnd-join-2027-01-v1-draft', RSVP = 'gnd-rsvp-2027-01-v1-draft';
 const FORMS: Record<string, string> = { 'events-calendar': EVENTS, 'events-organizer': EVENTS, 'free-guide': GUIDE, 'blog-newsletter': LIST, 'home-lets-build': LIST, 'list-page': JOIN, 'rsvp-page': RSVP };
 
@@ -249,9 +250,9 @@ Deno.test('sign-up: with a confirm email on its way, only the home page form sti
 
 Deno.test('sign-up: each form takes only its own wording', async () => {
   await using s = await open();
-  for (const [source, right] of Object.entries(FORMS)) for (const wording of [EVENTS, LIST, GUIDE, JOIN, RSVP]) {
+  for (const [source, right] of Object.entries(FORMS)) for (const wording of [EVENTS, LIST, GUIDE, JOIN, RSVP, ...Object.keys(DECEMBER)]) {
     const r = await signUp(s, source, { email: source + '@example.test', consent_version: wording });
-    assertEquals([r.status, r.body.error], wording === right ? [200, undefined] : [400, 'consent_version'], source + ' ' + wording);
+    assertEquals([r.status, r.body.error], (DECEMBER[wording] ?? wording) === right ? [200, undefined] : [400, 'consent_version'], source + ' ' + wording);
   }
 });
 
