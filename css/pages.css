@@ -166,6 +166,24 @@ body.page-inner {
   .two-col { grid-template-columns: 1fr; gap: 48px; }
 }
 
+/* ─── CAMPAIGN RESULTS (social media page) ─── */
+.campaign { scroll-margin-top: 70px; }
+.section-wrap:has(> .two-col) { overflow-x: clip; } /* the slide-in columns start off to the side; don't let that widen the page */
+.campaign .two-col { align-items: center; }
+.campaign .section-body { text-wrap: balance; }
+.campaign-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 32px; margin-top: 40px; padding-top: 36px; border-top: 1px solid rgba(250,249,246,0.12); }
+.campaign-num {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: clamp(2.75rem, 5vw, 4.5rem);
+  line-height: 1;
+  color: var(--light);
+}
+.campaign-label { margin-top: 0.5rem; max-width: 24ch; font-size: 0.95rem; line-height: 1.5; color: rgba(250,249,246,0.75); }
+.campaign-shot { width: 100%; max-width: 420px; margin: 0 auto; }
+.campaign-shot img { display: block; width: 100%; height: auto; border: 1px solid rgba(250,249,246,0.18); border-radius: 24px; }
+.campaign-shot img + img { margin-top: 14px; }
+.campaign-shot figcaption { text-wrap: balance; margin-top: 1rem; font-size: 0.85rem; text-align: center; color: rgba(250,249,246,0.6); }
+
 /* ─── CTA BAND ─── */
 .cta-band {
   background: rgba(70,130,180,0.07);

@@ -1315,6 +1315,24 @@ section {
 
 .feature-card-title img { display: block; width: 100%; max-width: 520px; height: auto; }
 
+.feature-card-num {
+  font-family: 'Bebas Neue', sans-serif;
+  font-size: clamp(4.5rem, 11vw, 9rem);
+  font-weight: 400;
+  line-height: 0.9;
+  text-align: center;
+  color: var(--light);
+}
+.feature-card-num small {
+  display: block;
+  margin-top: 0.9rem;
+  font-family: 'Montserrat', sans-serif;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(250,249,246,0.75);
+}
+
 .feature-card-info { align-self: center; padding: clamp(28px, 4vw, 56px); }
 
 .feature-card-tag {
