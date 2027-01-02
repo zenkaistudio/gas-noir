@@ -254,7 +254,7 @@ test('browser consent wording equals the server copy, for every wording', () => 
   assert.equal(S.CONFIG.consentVersion, 'gnd-list-2027-01-v1-draft');
   assert.equal(S.consentText(S.CONFIG), copy(S.CONFIG.consentVersion));
   const free = fs.readFileSync(path.join(__dirname, '..', 'free', 'index.html'), 'utf8');
-  assert.match(free, /data-signup-consent="gnd-guide-2026-12-v1-draft"/);
+  assert.match(free, /data-signup-consent="gnd-guide-2027-01-v1-draft"/);
 });
 
 test('passes on where they came from, and hands back the PDF link', async () => {
